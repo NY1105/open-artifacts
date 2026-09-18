@@ -20,6 +20,12 @@ Feature: Password-protected artifacts
     When the viewer enters "hunter2"
     Then the decrypted HTML replaces the page content
 
+  Scenario: The unlocked artifact fills the viewport below the header
+    Given the unlock page for an encrypted artifact
+    When the viewer enters "hunter2"
+    Then the artifact frame is as tall as the viewport minus the header
+    And it does not fall back to the 150px default height of an iframe
+
   Scenario: Wrong password fails to decrypt
     Given the unlock page for an encrypted artifact
     When the viewer enters "wrong"

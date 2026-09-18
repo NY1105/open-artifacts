@@ -578,6 +578,27 @@ describe("GET /a/:id (encrypted)", () => {
     expect(html).toContain("That password didn\u2019t work \u2014 try again.");
   });
 
+  it("sizes the unlocked frame to the viewport below the header", async () => {
+    const envelope = await encrypt("<h1>Top Secret</h1>", "hunter2");
+    const created = await create({
+      content: envelope.content,
+      encrypted: {
+        salt: envelope.salt,
+        iv: envelope.iv,
+        iterations: envelope.iterations,
+      },
+    });
+    const res = await exports.default.fetch(`${BASE}/a/${created.id}`);
+    const html = await res.text();
+    // An iframe is a replaced element: top+bottom don't stretch it, so without
+    // an explicit height it falls back to the 150px default after unlock.
+    const rules = html.match(/#oa-frame\{[^}]*\}/g) ?? [];
+    expect(rules.length).toBeGreaterThan(0);
+    for (const rule of rules) {
+      expect(rule).toContain("height:calc(100dvh - var(--oa-header-h))");
+    }
+  });
+
   it("the frame sub-route refuses to serve an encrypted artifact as plaintext", async () => {
     const envelope = await encrypt("<h1>Top Secret</h1>", "hunter2");
     const created = await create({
