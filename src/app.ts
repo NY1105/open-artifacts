@@ -96,6 +96,19 @@ export function createApp(
 ): Hono<AppContext> {
   const app = new Hono<AppContext>();
 
+  // Keep the whole instance out of search results. Every response (viewer,
+  // API, OG images, static assets via the notFound fallback below) passes
+  // through here. Deliberately no robots.txt Disallow: a crawler that can't
+  // fetch a page never sees its noindex.
+  app.use("*", async (c, next) => {
+    await next();
+    // A 101 carries a WebSocket that copying the Response would drop.
+    if (c.res.status === 101) return;
+    const res = new Response(c.res.body, c.res);
+    res.headers.set("x-robots-tag", "noindex, nofollow");
+    c.res = res;
+  });
+
   app.use("*", async (c, next) => {
     c.set("authorizer", authorizer);
     await next();
@@ -391,6 +404,10 @@ export function createApp(
   });
 
   app.get("/health", (c) => c.json({ ok: true }));
+
+  // run_worker_first is true, so static assets reach the Worker too and pick
+  // up the headers above; anything no route claims is served from public/.
+  app.notFound((c) => c.env.ASSETS.fetch(c.req.raw));
 
   return app;
 }
