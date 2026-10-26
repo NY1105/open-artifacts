@@ -268,64 +268,103 @@ const isExpectedMigrationError = (error: unknown, sql: string): boolean => {
   return /duplicate column name|UNIQUE constraint failed/.test(error.message);
 };
 
-// Memoized per database so a second binding (or a fresh test database in the
-// same isolate) never skips its own setup. A failed attempt clears the memo,
-// so a transient D1 error does not poison every subsequent request — including
-// unexpected migration/backfill failures (#33), which used to warn-and-continue
-// and permanently memoize success for the isolate's life.
-const schemaReady = new WeakMap<D1Database, Promise<unknown>>();
+// Fingerprint of every statement ensureSchema runs (FNV-1a). Stored in
+// schema_meta once the full list succeeds, so a cold isolate on an up-to-date
+// database spends one query on setup instead of ~30 sequential round trips.
+// Editing SCHEMA, MIGRATIONS, or BACKFILL changes it, so nobody bumps it by hand.
+const SCHEMA_VERSION = (() => {
+  let hash = 0x811c9dc5;
+  for (const char of [...SCHEMA, ...MIGRATIONS, BACKFILL].join("\n")) {
+    hash ^= char.codePointAt(0) ?? 0;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16);
+})();
+
+const SCHEMA_META = `CREATE TABLE IF NOT EXISTS schema_meta (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  version TEXT NOT NULL
+)`;
+
+// Memoizes only *finished* setups, per database, so a second binding (or a
+// fresh test database in the same isolate) never skips its own setup. The
+// in-flight promise is deliberately NOT shared: an isolate serves many
+// requests, and a request awaiting a promise another request started hangs
+// forever if that request's I/O is dropped — that hung every D1 route on one
+// custom domain (2026-10-26). Concurrent cold requests each run their own
+// (idempotent) setup instead. A failed attempt memoizes nothing, so a
+// transient D1 error or an unexpected migration failure (#33) is retried on
+// the next request rather than remembered as success.
+const schemaReady = new WeakSet<D1Database>();
 
 type EnsureSchemaOptions = {
-  // Test-only override: run these instead of MIGRATIONS (skips BACKFILL).
+  // Test-only override: run these instead of MIGRATIONS (skips BACKFILL and
+  // the schema_meta fast path).
   migrations?: readonly string[];
 };
+
+async function appliedSchemaVersion(db: D1Database): Promise<string | null> {
+  try {
+    return await db
+      .prepare("SELECT version FROM schema_meta WHERE id = 1")
+      .first<string>("version");
+  } catch {
+    // No schema_meta table yet: a fresh DB or one from before the marker.
+    return null;
+  }
+}
 
 async function ensureSchema(
   db: D1Database,
   options?: EnsureSchemaOptions,
-): Promise<unknown> {
-  const pending = schemaReady.get(db);
-  if (pending) return pending;
+): Promise<void> {
+  if (schemaReady.has(db)) return;
   const migrations = options?.migrations ?? MIGRATIONS;
-  const runBackfill = options?.migrations === undefined;
-  const run = async () => {
-    await db.batch(SCHEMA.map((sql) => db.prepare(sql)));
-    // Statements run via prepare(), not exec(): exec() splits its input on
-    // newlines and rejects multi-line statements like BACKFILL. Sequential,
-    // not parallel: the unique index depends on the channel_hash ALTER having
-    // run first on a pre-channel database. Expected failures (column already
-    // added, or an index blocked by legacy duplicate rows) stay silent;
-    // anything else rejects so the memo clears and the next request retries.
-    for (const sql of migrations) {
-      try {
-        await db.prepare(sql).run();
-      } catch (error) {
-        if (!isExpectedMigrationError(error, sql)) {
-          console.warn("migration failed:", sql, error);
-          throw error;
-        }
+  const fullRun = options?.migrations === undefined;
+  if (fullRun && (await appliedSchemaVersion(db)) === SCHEMA_VERSION) {
+    schemaReady.add(db);
+    return;
+  }
+  await db.batch(SCHEMA.map((sql) => db.prepare(sql)));
+  // Statements run via prepare(), not exec(): exec() splits its input on
+  // newlines and rejects multi-line statements like BACKFILL. Sequential,
+  // not parallel: the unique index depends on the channel_hash ALTER having
+  // run first on a pre-channel database. Expected failures (column already
+  // added, or an index blocked by legacy duplicate rows) stay silent;
+  // anything else rejects so nothing is memoized and the next request retries.
+  for (const sql of migrations) {
+    try {
+      await db.prepare(sql).run();
+    } catch (error) {
+      if (!isExpectedMigrationError(error, sql)) {
+        console.warn("migration failed:", sql, error);
+        throw error;
       }
     }
+  }
+  if (fullRun) {
     // Backfill historical version rows that got empty defaults from the
     // ALTER above. No-op once rows are populated. A real failure must reject
-    // so we do not memoize success and skip the backfill forever (#33).
-    if (runBackfill) {
-      await db.prepare(BACKFILL).run();
-    }
-  };
-  const attempt = run().catch((error) => {
-    schemaReady.delete(db);
-    throw error;
-  });
-  schemaReady.set(db, attempt);
-  return attempt;
+    // so we do not record success and skip the backfill forever (#33).
+    await db.prepare(BACKFILL).run();
+    await db.batch([
+      db.prepare(SCHEMA_META),
+      db
+        .prepare(
+          `INSERT INTO schema_meta (id, version) VALUES (1, ?)
+           ON CONFLICT (id) DO UPDATE SET version = excluded.version`,
+        )
+        .bind(SCHEMA_VERSION),
+    ]);
+  }
+  schemaReady.add(db);
 }
 
 /** @internal Test hook — production callers go through D1R2Store. */
 export async function ensureSchemaForTests(
   db: D1Database,
   options?: EnsureSchemaOptions,
-): Promise<unknown> {
+): Promise<void> {
   return ensureSchema(db, options);
 }
 
