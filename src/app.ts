@@ -344,6 +344,12 @@ export function createApp(
     return new Response(page, { headers: hostHeaders(nonce) });
   });
 
+  // "/a/<id>/" is a common copy-paste form; send it to the canonical URL.
+  app.get("/a/:id/", (c) => {
+    const query = new URL(c.req.url).search;
+    return c.redirect(`/a/${c.req.param("id")}${query}`, 301);
+  });
+
   app.get("/a/:id/frame", async (c) => {
     // Mirror /raw: authorize before reading body so private denials never
     // touch R2 content (resolve-then-auth would still load ciphertext).
