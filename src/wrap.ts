@@ -278,8 +278,6 @@ img,video,canvas{max-width:100%}
 .oa-header-panel [data-oa-header-secondary]{justify-content:flex-start;gap:.5rem;width:100%;height:36px;padding:0 .375rem}
 .oa-header-panel .oa-cm-toggle,.oa-header-panel #oa-theme-toggle{justify-content:flex-start;gap:.5rem;width:100%;height:36px;padding:0 .375rem}
 .oa-header-panel .oa-account-slot{width:100%;margin:0}
-.oa-header-panel .oa-account-slot{flex-wrap:wrap}
-.oa-header-panel .oa-account-menu{position:static;width:100%;min-width:0;margin-top:.25rem;box-shadow:none}
 .oa-header-panel .oa-account-btn{justify-content:flex-start;width:100%;height:36px;padding-inline:.375rem;border-radius:4px}
 .oa-header-panel .oa-account-menu{position:static;width:100%;margin-top:.25rem;padding:.25rem 0 0;border:0;border-top:1px solid var(--oa-border);border-radius:0;box-shadow:none}
 }
@@ -1074,50 +1072,6 @@ const HOST_FRAME_CSS = `
 
 // Header slot styles. The slot stays empty until a later feature fills it;
 // the button/menu rules are the shared chip pattern for that content.
-// Access-key chip (src/keys.ts). When this browser holds a saved key, the
-// header slot shows "Key: <role or groups>" and a menu with "Forget key".
-// The key is read from localStorage on this (host) origin only and sent only
-// in the X-OA-Key header to same-origin /api/key. The artifact frame is an
-// opaque-origin sandbox and can reach neither.
-const KEY_CHIP_SCRIPT = `
-(function(){
-  var slot=document.getElementById('oa-account-slot');
-  if(!slot)return;
-  var KEY='oa-key';
-  function getKey(){try{return localStorage.getItem(KEY)}catch(e){return null}}
-  function forget(){try{localStorage.removeItem(KEY)}catch(e){}}
-  function sync(){if(window.__oaSyncHeaderOverflow)window.__oaSyncHeaderOverflow();}
-  function render(){
-    slot.textContent='';
-    var key=getKey();
-    if(!key){sync();return;}
-    var btn=document.createElement('button');btn.type='button';btn.id='oa-key-button';btn.className='oa-account-btn';
-    btn.setAttribute('aria-haspopup','menu');btn.setAttribute('aria-expanded','false');btn.setAttribute('aria-controls','oa-key-menu');
-    var name=document.createElement('span');name.className='oa-account-name';name.textContent='Key';
-    btn.appendChild(name);
-    var menu=document.createElement('div');menu.id='oa-key-menu';menu.className='oa-account-menu';menu.setAttribute('role','menu');menu.hidden=true;
-    var drop=document.createElement('button');drop.type='button';drop.setAttribute('role','menuitem');drop.textContent='Forget key';
-    drop.addEventListener('click',function(){forget();if(document.getElementById('oa-key-form'))location.reload();else render();});
-    menu.appendChild(drop);
-    function close(){menu.hidden=true;btn.setAttribute('aria-expanded','false');}
-    btn.addEventListener('click',function(e){e.stopPropagation();var open=menu.hidden;menu.hidden=!open;btn.setAttribute('aria-expanded',String(open));});
-    menu.addEventListener('keydown',function(e){if(e.key==='Escape'){e.stopPropagation();close();btn.focus();}});
-    btn.addEventListener('keydown',function(e){if(e.key==='Escape'&&!menu.hidden){e.stopPropagation();close();}});
-    document.addEventListener('click',close);
-    slot.appendChild(btn);slot.appendChild(menu);sync();
-    fetch('/api/key',{headers:{"x-oa-key":key},cache:'no-store'}).then(function(r){
-      if(r.status===401){name.textContent='Key: not valid';return null;}
-      return r.ok?r.json():null;
-    }).then(function(me){
-      if(!me)return;
-      name.textContent=me.role==='owner'?'Key: owner':'Key: '+(me.groups||[]).join(', ');
-    }).catch(function(){});
-  }
-  window.__oaKeyChip=render;
-  render();
-})();
-`;
-
 const ACCOUNT_CSS = `
 .oa-account-slot{position:relative;display:inline-flex;align-items:center;flex-shrink:0;min-height:28px}
 .oa-account-slot:empty{display:none}
@@ -2479,7 +2433,7 @@ export function hostShell(options: HostShellOptions): string {
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(ogDescription)}">
 <meta name="twitter:image" content="${escapeHtml(ogImage)}">
-<style>${RESET_CSS}${TOAST_CSS}${COMMENTS_CSS}${liveEnabled || handoffEnabled ? DOCK_CSS : ""}${liveEnabled ? LIVE_CSS : ""}${handoffEnabled ? HANDOFF_CSS : ""}${ACCOUNT_CSS}${HOST_FRAME_CSS}</style>
+<style>${RESET_CSS}${TOAST_CSS}${COMMENTS_CSS}${liveEnabled || handoffEnabled ? DOCK_CSS : ""}${liveEnabled ? LIVE_CSS : ""}${handoffEnabled ? HANDOFF_CSS : ""}${ACCOUNT_CSS}${KEY_CHIP_CSS}${HOST_FRAME_CSS}</style>
 </head>
 <body>
 <div class="oa-toast-container" id="oa-toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -2500,10 +2454,10 @@ ${commentsDataScript(commentsList)}
 <script nonce="${nonce}">${escapeInlineScript(hostBridgeScript(artifactId))}</script>
 <script nonce="${nonce}">${VISIBILITY_SCRIPT}</script>
 <script nonce="${nonce}">${escapeInlineScript(HOST_UI_SCRIPT)}</script>
-<script nonce="${nonce}">${KEY_CHIP_SCRIPT}</script>
 ${liveEnabled || handoffEnabled ? `<script nonce="${nonce}">${escapeInlineScript(DOCK_SCRIPT)}</script>` : ""}
 ${liveEnabled ? `<script nonce="${nonce}">${escapeInlineScript(LIVE_SCRIPT)}</script>` : ""}
 ${handoffEnabled ? `<script nonce="${nonce}">${escapeInlineScript(handoffScript(HANDOFF_SVGS))}</script>` : ""}
+<script nonce="${nonce}">${KEY_CHIP_SCRIPT}</script>
 </body>
 </html>
 `;
@@ -3963,6 +3917,55 @@ export interface UnlockShellOptions {
   visibility?: Visibility;
 }
 
+// Access-key chip (src/keys.ts). When this browser holds a saved key, the
+// header slot shows "Key: <role or groups>" and a menu with "Forget key".
+// The key is read from localStorage on this (host) origin only and sent only
+// in the X-OA-Key header to same-origin /api/key. The artifact frame is an
+// opaque-origin sandbox and can reach neither.
+const KEY_CHIP_SCRIPT = `
+(function(){
+  var slot=document.getElementById('oa-account-slot');
+  if(!slot)return;
+  var KEY='oa-key';
+  function getKey(){try{return localStorage.getItem(KEY)}catch(e){return null}}
+  function forget(){try{localStorage.removeItem(KEY)}catch(e){}}
+  function sync(){if(window.__oaSyncHeaderOverflow)window.__oaSyncHeaderOverflow();}
+  function render(){
+    slot.textContent='';
+    var key=getKey();
+    if(!key){sync();return;}
+    var btn=document.createElement('button');btn.type='button';btn.id='oa-key-button';btn.className='oa-account-btn';
+    btn.setAttribute('aria-haspopup','menu');btn.setAttribute('aria-expanded','false');btn.setAttribute('aria-controls','oa-key-menu');
+    var name=document.createElement('span');name.className='oa-account-name';name.textContent='Key';
+    btn.appendChild(name);
+    var menu=document.createElement('div');menu.id='oa-key-menu';menu.className='oa-account-menu';menu.setAttribute('role','menu');menu.hidden=true;
+    var drop=document.createElement('button');drop.type='button';drop.setAttribute('role','menuitem');drop.textContent='Forget key';
+    drop.addEventListener('click',function(){forget();if(document.getElementById('oa-key-form'))location.reload();else render();});
+    menu.appendChild(drop);
+    function close(){menu.hidden=true;btn.setAttribute('aria-expanded','false');}
+    btn.addEventListener('click',function(e){e.stopPropagation();var open=menu.hidden;menu.hidden=!open;btn.setAttribute('aria-expanded',String(open));});
+    menu.addEventListener('keydown',function(e){if(e.key==='Escape'){e.stopPropagation();close();btn.focus();}});
+    btn.addEventListener('keydown',function(e){if(e.key==='Escape'&&!menu.hidden){e.stopPropagation();close();}});
+    document.addEventListener('click',close);
+    slot.appendChild(btn);slot.appendChild(menu);sync();
+    fetch('/api/key',{headers:{"x-oa-key":key},cache:'no-store'}).then(function(r){
+      if(r.status===401){name.textContent='Key: not valid';return null;}
+      return r.ok?r.json():null;
+    }).then(function(me){
+      if(!me)return;
+      name.textContent=me.role==='owner'?'Key: owner':'Key: '+(me.groups||[]).join(', ');
+    }).catch(function(){});
+  }
+  window.__oaKeyChip=render;
+  render();
+})();
+`;
+
+// Header panel (narrow screens): let the key chip's menu wrap under its button.
+const KEY_CHIP_CSS = `
+@media (max-width:52rem){.oa-header-panel .oa-account-slot{flex-wrap:wrap}.oa-header-panel .oa-account-menu{min-width:0}}
+`;
+
 // Client-side splicing of artifact content into a frameDocument() template,
 // shared by the password unlock shell and the access-key shell. Expects a
 // global OA = {format, template, slot, nonce}. spliceContent() returns the
@@ -4153,7 +4156,7 @@ input.focus();
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(ogDescription)}">
 <meta name="twitter:image" content="${escapeHtml(ogImage)}">
-<style>${RESET_CSS}${UNLOCK_CSS}${COMMENTS_CSS}${ACCOUNT_CSS}</style>
+<style>${RESET_CSS}${UNLOCK_CSS}${COMMENTS_CSS}${ACCOUNT_CSS}${KEY_CHIP_CSS}</style>
 </head>
 <body>
 ${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, artifactId, openCommentsCount(commentsList), canManage, visibility, false)}
@@ -4564,7 +4567,7 @@ form.addEventListener("submit",async function(event){
 <meta name="robots" content="noindex, nofollow">
 <title>Private page · ${escapeHtml(brand.name)}</title>
 <link rel="icon" href="${faviconDataUri("🔑")}">
-<style>${RESET_CSS}${UNLOCK_CSS}${ACCOUNT_CSS}</style>
+<style>${RESET_CSS}${UNLOCK_CSS}${ACCOUNT_CSS}${KEY_CHIP_CSS}</style>
 </head>
 <body>
 ${headerHtml("🔑", "Private page", brand, branded, brandUrl)}
