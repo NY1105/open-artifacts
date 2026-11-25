@@ -1,6 +1,6 @@
 ---
 name: using-open-artifacts
-description: "Publish and maintain self-contained HTML, Markdown, or React artifacts as shareable URLs. Use when a user asks to publish a report, writeup, dashboard, prototype, visualization, or document; update an existing artifact; inspect a published artifact; or review watched-source drift in .artifacts/manifest.json or manifest.local.json. Artifacts support stable channel URLs, version history, light/dark themes, optional client-side password encryption, and deterministic Recipe builds. Source changes are detected by status and an optional Claude Code Stop hook; they are not edited or republished automatically. Do not trigger for generic file uploads, screenshots, SBOMs, build tarballs, Linear items, or Claude API content blocks."
+description: "Use this skill when the user has finished something — a writeup, report, prototype, dashboard, data analysis, or markdown doc — and wants it turned into a web page with a shareable URL they can send to other people. The page is mobile-responsive, supports light/dark themes and optional password protection, keeps one URL across edits, and auto-refreshes when its source files change. Trigger on any phrasing where the real goal is a shareable link or page to give someone: \"make this into a page I can send a link to\", \"turn this writeup into a link\", \"publish this as a web page\", \"turn this data analysis into a shareable link\", \"make a web page I can send to others\", \"create an artifact to share with the team\", or when `.artifacts/manifest.json` exists and project files changed. Do NOT trigger for generic file uploads, image screenshots, or unrelated senses of \"artifact\" (SBOM scans, build tarballs, Linear tracking items, Claude API content blocks)."
 ---
 
 # Open Artifacts
@@ -26,7 +26,7 @@ The CLI needs an instance URL, resolved in this order: `--api` flag,
 `.artifacts/config.local.json`, then `~/.config/open-artifacts/config.json`.
 If none is set, ask the user for the instance URL and write the project config.
 For an instance gated by `CREATE_TOKEN`, use `OPEN_ARTIFACTS_TOKEN` or
-`createToken` in config. For a hosted/SaaS instance such as coda0.com, run
+`createToken` in config. For an instance that requires an account login, run
 `node "$ARTIFACT_CLI" login`; see [auth.md](references/auth.md) for the
 browser flow. A stored `sk_` API key wins over the self-hosted create-token
 values unless `--token` or `OPEN_ARTIFACTS_API_KEY` explicitly overrides it.
@@ -55,10 +55,9 @@ endpoint re-issues one — so serialize them. This matters most for a
 "regenerate everything" pass: loop, don't fan out.
 
 If the user has no instance yet, point them at
-[deployment.md](references/deployment.md) — it has the three ways to get
-one (use the public shared instance with zero deployment setup, self-host on their own
-Cloudflare account, or share a team instance) and a trust-model table to help
-them choose based on content sensitivity. Don't deploy on their behalf unless
+[deployment.md](references/deployment.md) — it shows how to self-host on
+their own Cloudflare account or share a team instance, with a trust-model
+table to help them choose based on content sensitivity. Don't deploy on their behalf unless
 they ask.
 
 ## When to publish an artifact

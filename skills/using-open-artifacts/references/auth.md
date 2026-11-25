@@ -2,7 +2,7 @@
 
 An Open Artifacts instance is either **open** (anyone can create; optionally
 gated by a `CREATE_TOKEN` - see `deployment.md`) or **hosted/SaaS** (requires
-login, e.g. coda0.com). On a hosted instance your agent publishes *as you* by
+login). On a hosted instance your agent publishes *as you* by
 authenticating once with `node "$ARTIFACT_CLI" login`, which stores a long-lived
 `sk_` API key locally. The instance keeps only the key's hash, never the raw
 key.
@@ -12,19 +12,6 @@ directory as `SKILL_DIR`, set `ARTIFACT_CLI="$SKILL_DIR/scripts/artifact.mjs"`,
 and run `node "$ARTIFACT_CLI" <command>` from the project root. Do not `cd`
 into the skill directory for Recipe operations: the CLI resolves Recipes,
 fragments, manifests, and watch globs against the current project root.
-
-## Give this to your coding agent
-
-Copy this block to your agent so it authenticates to coda0.com and obtains
-an API key:
-
-```
-Authenticate to coda0.com so you can publish artifacts:
-1. Ensure OPEN_ARTIFACTS_URL=https://coda0.com (write {"apiUrl":"https://coda0.com"} to .artifacts/config.json if not set).
-2. Run: node "$ARTIFACT_CLI" login --provider google
-3. A browser opens to coda0.com - the user completes the Google sign-in there.
-4. The API key (sk_) is stored automatically in .artifacts/credentials.json. You can then publish with `node "$ARTIFACT_CLI" create`.
-```
 
 ## What `node "$ARTIFACT_CLI" login` does
 

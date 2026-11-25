@@ -9,16 +9,16 @@ Open Artifacts lets you publish self-contained HTML/Markdown pages to shareable 
 Install the `using-open-artifacts` skill into the user's coding agent:
 
 ```bash
-npx skills add coda0HQ/open-artifacts -s using-open-artifacts -g
+git clone https://github.com/NY1105/open-artifacts && node open-artifacts/scripts/install-skill.mjs
 ```
 
-`-g` installs at user scope (available in every project). Drop it to install at project scope (`.claude/skills/`) instead. The skill carries the full workflow — publishing, updating at a stable URL, password protection, auto-refresh when source files change — and a design-system reference. All later behavior should follow that skill.
+The script copies the skill to `~/.agents/skills/using-open-artifacts` (keeping a dated backup of any older copy) and links it into `~/.claude/skills/`. Add `--dry-run` first to see what it will change. The skill carries the full workflow — publishing, updating at a stable URL, password protection, auto-refresh when source files change — and a design-system reference. All later behavior should follow that skill.
 
 ---
 
 ## Step 2: Point the skill at this instance
 
-The instance is the origin you fetched this file from — the part before `/install.md` (for example `https://coda0.com`). Set it so the CLI knows where to publish:
+The instance is the origin you fetched this file from — the part before `/install.md` (for example `https://artifacts.nicholasyan.site`). Set it so the CLI knows where to publish:
 
 ```bash
 export OPEN_ARTIFACTS_URL=<this-origin>

@@ -2,26 +2,11 @@
 
 The skill publishes to an **Open Artifacts instance** — a Cloudflare Worker
 that stores content and serves pages. You need to point the skill at one.
-Three ways to get an instance; pick based on your trust/storage needs.
+Two ways to get an instance; pick based on your trust/storage needs.
 
-## A — Use coda0.com, the official hosted instance (zero deployment setup)
+## A — Self-host (full control)
 
-[coda0.com](https://coda0.com) is the managed instance of Open Artifacts, run
-by the project. Point the skill at it and start publishing:
-
-```sh
-export OPEN_ARTIFACTS_URL=https://coda0.com
-```
-
-- Nothing to deploy; works immediately.
-- Artifact content is stored on that instance's Cloudflare account.
-- To publish, authenticate with `node "$ARTIFACT_CLI" login --provider google` (see `auth.md`). Reads of public artifacts are open. Use `--password` for sensitive content —
-  encryption is client-side, so the server only ever holds ciphertext.
-- Best for: trying the skill out, non-sensitive content, quick shares.
-
-## B — Self-host (full control)
-
-Fork https://github.com/coda0HQ/open-artifacts, then from your clone:
+Clone https://github.com/NY1105/open-artifacts, then from your clone:
 
 ```sh
 pnpm install
@@ -49,9 +34,9 @@ export OPEN_ARTIFACTS_URL=https://open-artifacts.<your-subdomain>.workers.dev
 - Best for: sensitive content without password protection, team shared
   instances, long-term ownership.
 
-## C — Team shared instance
+## B — Team shared instance
 
-One person deploys (mode B), optionally sets `CREATE_TOKEN`, and shares the
+One person deploys (mode A), optionally sets `CREATE_TOKEN`, and shares the
 URL (and create token, if set) with the team. Everyone else just sets
 `OPEN_ARTIFACTS_URL` (and `OPEN_ARTIFACTS_TOKEN` if gated). Updates are
 still per-artifact: each artifact's write token lives in each user's
@@ -83,12 +68,12 @@ By default every generated link (the API `url`, `og:url`, `og:image`) follows
 the host the request arrived on, so a self-hosted instance's links stay on its
 own domain with no configuration.
 
-If you front the Worker with a custom domain (e.g. the hosted instance on
-`coda0.com`) and want links pinned to it — even when the Worker is also
+If you front the Worker with a custom domain (e.g.
+`artifacts.nicholasyan.site`) and want links pinned to it — even when the Worker is also
 reachable at `*.workers.dev` — set the `PUBLIC_URL` secret to that base URL:
 
 ```sh
-npx wrangler secret put PUBLIC_URL      # e.g. https://coda0.com
+npx wrangler secret put PUBLIC_URL      # e.g. https://artifacts.nicholasyan.site
 ```
 
 Then route the domain to the Worker (Cloudflare dashboard → the Worker →
@@ -121,17 +106,15 @@ is effectively unbounded).
 
 | Content sensitivity | Recommended mode |
 | --- | --- |
-| Public / try-it-out | A (public instance) |
+| Personal / any sensitivity | A (self-host) |
 | Sensitive, but `--password` encrypted | A or B — server only holds ciphertext |
-| Sensitive, no password | B (self-host) |
-| Team / org | C |
+| Team / org | B |
 
 Password protection is **zero-knowledge**: the CLI encrypts locally
 (PBKDF2-HMAC-SHA256 600k + AES-256-GCM), the server stores only
 `{salt, iv, iterations, ciphertext}`, and the viewer decrypts in the
-browser. The password never leaves the author's machine — so even on the
-public instance, encrypted artifacts stay confidential regardless of who
-operates the Worker.
+browser. The password never leaves the author's machine — so encrypted
+artifacts stay confidential regardless of who operates the Worker.
 
 ## Config file
 
