@@ -186,11 +186,12 @@ export const api = new Hono<AppContext>();
 // A key-gated page (visibility org or private) that also has a password can
 // never open in a browser: the key page cannot decrypt and the password page
 // is never served without a key. Refuse the pair everywhere it can be made:
-// create, channel publish, new version (PUT) and visibility change (PATCH).
+// create, channel publish, new version (PUT), in-place replace (PUT /live in
+// live-api.ts) and visibility change (PATCH).
 // ponytail: refuse, not support; supporting both is option B (key wrapping).
-const GATE_AND_PASSWORD_ERROR =
+export const GATE_AND_PASSWORD_ERROR =
   "a page cannot have both an access-key gate (visibility org or private) and a password; a browser could never open it. Publish it public with a password, or gated without one.";
-const gatedWithPassword = (visibility: string, encrypted: boolean) =>
+export const gatedWithPassword = (visibility: string, encrypted: boolean) =>
   visibility !== "public" && encrypted;
 
 // Publish a create payload as a new version of the channel's artifact. A

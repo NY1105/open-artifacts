@@ -101,6 +101,9 @@ export const keyRateLimit: MiddlewareHandler<AppContext> = async (c, next) => {
     });
   }
   await next();
+  // A 101 carries a WebSocket that copying the Response would drop (same rule
+  // as the robots middleware in app.ts); it holds no cacheable content.
+  if (c.res.status === 101) return;
   // A fresh Response: some answers (assets, R2) have immutable headers.
   c.res = new Response(c.res.body, c.res);
   c.res.headers.set("cache-control", "private, no-store");
