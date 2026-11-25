@@ -528,6 +528,7 @@ function seedLegacyManifest(overrides: Record<string, unknown> = {}): void {
   });
   writeJson(join(projectDir, ".artifacts/credentials.json"), {
     tokens: { testid123456: `wt_${"x".repeat(43)}` },
+    hosts: { "token:testid123456": new URL(apiUrl).host },
   });
 }
 
@@ -3113,6 +3114,7 @@ describe("credentials read-modify-write is re-read across the network", () => {
     writeJson(join(projectDir, ".artifacts/credentials.json"), {
       tokens: { testid123456: `wt_${"x".repeat(43)}` },
       passwords: { testid123456: password },
+      hosts: { "token:testid123456": new URL(apiUrl).host },
     });
     nextRaw = {
       contentType: "application/json",
@@ -3147,7 +3149,7 @@ describe("auth token precedence", () => {
     const { recipePath } = writeRecipe();
     const sk = `sk_${"a".repeat(40)}`;
     const override = `sk_${"c".repeat(40)}`;
-    await run(["create", recipePath, "--token", override], {
+    await run(["create", recipePath, "--token", override, "--api", apiUrl], {
       env: { OPEN_ARTIFACTS_API_KEY: sk },
     });
     expect(requests[0].auth).toBe(`Bearer ${override}`);
@@ -3157,6 +3159,7 @@ describe("auth token precedence", () => {
     const { recipePath } = writeRecipe();
     writeJson(join(projectDir, ".artifacts/credentials.json"), {
       apiKey: `sk_${"d".repeat(40)}`,
+      hosts: { apiKey: new URL(apiUrl).host },
     });
     writeJson(join(projectDir, ".artifacts/config.json"), {
       apiUrl,
@@ -3171,6 +3174,7 @@ describe("auth token precedence", () => {
     const { recipePath } = writeRecipe();
     writeJson(join(projectDir, ".artifacts/credentials.json"), {
       apiKey: `sk_${"d".repeat(40)}`,
+      hosts: { apiKey: new URL(apiUrl).host },
     });
     writeJson(join(projectDir, ".artifacts/config.json"), {
       apiUrl,
@@ -3186,6 +3190,7 @@ describe("auth token precedence", () => {
     const { recipePath } = writeRecipe();
     writeJson(join(projectDir, ".artifacts/credentials.json"), {
       apiKey: `sk_${"d".repeat(40)}`,
+      hosts: { apiKey: new URL(apiUrl).host },
     });
     writeJson(join(projectDir, ".artifacts/config.json"), { apiUrl });
     await run(["create", recipePath], {
@@ -3297,6 +3302,8 @@ describe("create visibility and org metadata", () => {
       "org-acme",
       "--token",
       `sk_${"k".repeat(40)}`,
+      "--api",
+      apiUrl,
     ]);
     expect(requests[0].body).toMatchObject({
       visibility: "org",
@@ -3705,6 +3712,7 @@ describe("CLI SaaS login", () => {
     const sk = `sk_${"w".repeat(40)}`;
     writeJson(join(projectDir, ".artifacts/credentials.json"), {
       apiKey: sk,
+      hosts: { apiKey: new URL(apiUrl).host },
     });
     writeJson(join(projectDir, ".artifacts/config.json"), {
       apiUrl,

@@ -464,7 +464,10 @@ access key of that group (or the owner key); the viewer saves the key in its
 browser once. Public pages (the default) are unchanged. Keys are managed by the
 instance owner with `node "$ARTIFACT_CLI" keys owner-init|create|list|revoke`;
 never print, log, or put a key value in a Recipe, URL, or commit. A gated page
-cannot also have a password; the CLI refuses that pair. See
+cannot also have a password; the CLI refuses that pair. The CLI sends a token
+or key only to the host recorded for it or typed with `--api`: pair
+`OPEN_ARTIFACTS_TOKEN` with `OPEN_ARTIFACTS_URL`, and run a project with an old
+`credentials.json` once with `--api <host>`. See
 [deployment.md](references/deployment.md#access-keys).
 
 ## Password protection

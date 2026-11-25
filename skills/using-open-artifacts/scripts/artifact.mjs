@@ -27,6 +27,7 @@ import {
 import { CANVAS_MARKERS, loadCanvasRuntime } from "./lib/compose.mjs";
 import { waitForEventAck } from "./lib/live-ack.mjs";
 import { loadRecipe, resolveWatchFiles } from "./lib/recipe.mjs";
+import { secretsIn } from "./lib/secrets.mjs";
 import { MAX_CONTENT_BYTES } from "./lib/validate.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -90,19 +91,22 @@ function resolveAuthToken(flags) {
 }
 
 // Returns the create/API token and registers it with the one host it may go
-// to (see bindSecret):
-// - --token, OPEN_ARTIFACTS_API_KEY / _TOKEN and the global createToken belong
-//   to the owner's host (--api, else the global config, else
-//   OPEN_ARTIFACTS_URL when there is no global config);
-// - a project createToken belongs to the apiUrl in the same config file;
-// - the stored sk_ login key belongs to the host that issued it.
+// to. The CLI never guesses a host (see bindSecret).
 function resolveAuth(flags) {
-  const owned = (token, what) => ({
-    token: bindSecret(token, ownerHost(flags), what),
-  });
-  if (flags.token) return owned(flags.token, "--token value");
-  if (process.env.OPEN_ARTIFACTS_API_KEY) {
-    return owned(process.env.OPEN_ARTIFACTS_API_KEY, "OPEN_ARTIFACTS_API_KEY");
+  const env = process.env;
+  if (flags.token) {
+    return {
+      token: bindSecret(flags.token, typedHost(flags), "--token value"),
+    };
+  }
+  if (env.OPEN_ARTIFACTS_API_KEY) {
+    return {
+      token: bindSecret(
+        env.OPEN_ARTIFACTS_API_KEY,
+        envHost(flags),
+        "OPEN_ARTIFACTS_API_KEY",
+      ),
+    };
   }
   // A logged-in sk_ is the valid create credential for a login-gated instance;
   // it wins over OPEN_ARTIFACTS_TOKEN / config createToken (which are
@@ -115,21 +119,24 @@ function resolveAuth(flags) {
       token: storedSecret("apiKey", credentials.apiKey, "login key", flags),
     };
   }
-  if (process.env.OPEN_ARTIFACTS_TOKEN) {
-    return owned(process.env.OPEN_ARTIFACTS_TOKEN, "OPEN_ARTIFACTS_TOKEN");
+  if (env.OPEN_ARTIFACTS_TOKEN) {
+    return {
+      token: bindSecret(
+        env.OPEN_ARTIFACTS_TOKEN,
+        envHost(flags),
+        "OPEN_ARTIFACTS_TOKEN",
+      ),
+    };
   }
-  for (const file of [CONFIG.local, CONFIG.shared]) {
+  // A createToken belongs to the apiUrl written in the same file.
+  for (const file of [CONFIG.local, CONFIG.shared, GLOBAL_CONFIG()]) {
     const config = readJson(file, {});
     if (config.createToken) {
-      const host = config.apiUrl ? hostOf(config.apiUrl) : ownerHost(flags);
+      const host = config.apiUrl ? hostOf(config.apiUrl) : typedHost(flags);
       return {
         token: bindSecret(config.createToken, host, `createToken in ${file}`),
       };
     }
-  }
-  const global = readJson(GLOBAL_CONFIG(), {});
-  if (global.createToken) {
-    return owned(global.createToken, "global createToken");
   }
   return { token: null };
 }
@@ -138,44 +145,46 @@ const GLOBAL_CONFIG = () =>
   join(homedir(), ".config/open-artifacts/config.json");
 
 // --- Secret-to-host binding --------------------------------------------------
-// Every secret this CLI sends is registered with the one host it belongs to.
-// secureFetch() refuses to send a registered secret to any other host, and
-// refuses any Authorization / X-OA-Key / channel value that was never
-// registered, so a new code path cannot forget the check (fails closed).
-const SECRET_HOSTS = new Map(); // value -> { host, what }
+// The CLI never guesses which host a secret belongs to. A secret is sent only
+// to:
+// 1. the host RECORDED for it when it was made: the apiUrl in the same config
+//    file as a createToken; the host saved in credentials.json (sk_ login key,
+//    write and channel tokens) or in ~/.config/open-artifacts/owner-key-host,
+//    written only after that host accepted the secret; or
+// 2. if nothing is recorded: the host typed with --api on this command. An
+//    environment token may also use OPEN_ARTIFACTS_URL (both come from the
+//    process environment; the CLI loads no .env file).
+// A recorded host always wins: --api cannot send a secret anywhere else. No
+// host = refuse. secureFetch() enforces this for every request, and refuses
+// any secret that was never registered here (fails closed).
+const SECRET_HOSTS = new Map(); // value -> { host, what, onAccepted }
 
-function bindSecret(value, host, what) {
-  if (value) SECRET_HOSTS.set(value, { host, what });
+function bindSecret(value, host, what, onAccepted) {
+  if (value) SECRET_HOSTS.set(value, { host, what, onAccepted });
   return value;
 }
 
-// The host the owner chose outside this project: --api, else the global
-// config, else OPEN_ARTIFACTS_URL when there is no global config.
-function ownerHost(flags) {
-  const url =
-    flags.api ??
-    readJson(GLOBAL_CONFIG(), {}).apiUrl ??
-    process.env.OPEN_ARTIFACTS_URL;
-  return url ? hostOf(url) : null;
-}
+const typedHost = (flags) => (flags.api ? hostOf(flags.api) : null);
 
-// A secret kept in this project's credentials.json, with its host saved next
-// to it when it was written (login, create). A file from before hosts were
-// saved: the secret is taken to belong to the owner's host (--api, else the
-// global config), and that host is saved now. That is also how to re-bind an
-// old secret: pass --api <the host it belongs to> once.
+const envHost = (flags) =>
+  typedHost(flags) ??
+  (process.env.OPEN_ARTIFACTS_URL
+    ? hostOf(process.env.OPEN_ARTIFACTS_URL)
+    : null);
+
+// A secret kept in this project's credentials.json. Its recorded host is used;
+// with none (a file from before hosts were saved), only --api, and that host
+// is recorded only once the server has accepted the secret.
 function storedSecret(key, value, what, flags) {
   if (!value) return value;
-  let host = loadCredentials().hosts[key];
-  if (!host) {
-    host = ownerHost(flags);
-    if (host) {
-      mutateCredentials((credentials) => {
-        credentials.hosts[key] = host;
-      });
-    }
-  }
-  return bindSecret(value, host ?? null, what);
+  const recorded = loadCredentials().hosts[key];
+  if (recorded) return bindSecret(value, recorded, what);
+  const typed = typedHost(flags);
+  const record = () =>
+    mutateCredentials((credentials) => {
+      credentials.hosts[key] = typed;
+    });
+  return bindSecret(value, typed, what, typed ? record : undefined);
 }
 
 function writeToken(id, flags) {
@@ -187,37 +196,27 @@ function writeToken(id, flags) {
   );
 }
 
-function secretsIn(init) {
-  const headers = init.headers ?? {};
-  const out = [];
-  if (headers.authorization) {
-    out.push(headers.authorization.replace(/^Bearer /, ""));
-  }
-  if (headers["x-oa-key"]) out.push(headers["x-oa-key"]);
-  if (typeof init.body === "string") {
-    try {
-      const body = JSON.parse(init.body);
-      if (typeof body?.channel === "string") out.push(body.channel);
-    } catch {}
-  }
-  return out;
-}
-
 function checkSecretHosts(url, init) {
   const host = hostOf(url);
+  const used = [];
   for (const value of secretsIn(init)) {
     const bound = SECRET_HOSTS.get(value);
     if (!bound) {
       fail("a secret with no known host was about to be sent; not sending it.");
     }
-    if (bound.host !== host) {
+    if (bound.host === null) {
       fail(
-        `not sending your ${bound.what} to ${host}: it belongs to ${bound.host ?? "no host yet (no --api and no apiUrl in ~/.config/open-artifacts/config.json)"}. ` +
-          "A token from the command line, the environment or the global config goes only to --api or the global config's host. " +
-          "A login key, write token or channel token only works on the host that issued it; one saved before hosts were recorded is bound with --api <its host> once.",
+        `not sending your ${bound.what}: no host is recorded for it. Pass --api <the host it was made for> once.`,
       );
     }
+    if (bound.host !== host) {
+      fail(
+        `not sending your ${bound.what} to ${host}: it was made for ${bound.host}. Use --api with that host, or a token made for ${host}.`,
+      );
+    }
+    used.push(bound);
   }
+  return used;
 }
 
 const hostOf = (url) => {
@@ -286,10 +285,18 @@ function checkSecretUrl(url) {
   );
 }
 
-function secureFetch(url, init) {
+async function secureFetch(url, init) {
   checkSecretUrl(url);
-  checkSecretHosts(url, init);
-  return fetch(url, { ...init, redirect: "error" });
+  const used = checkSecretHosts(url, init);
+  const response = await fetch(url, { ...init, redirect: "error" });
+  // A host is recorded for a secret only after that host accepted it.
+  if (response.ok) {
+    for (const bound of used) {
+      bound.onAccepted?.();
+      bound.onAccepted = undefined;
+    }
+  }
+  return response;
 }
 
 function describeFetchError(url, cause) {
@@ -694,17 +701,27 @@ async function commandCreate(recipePath, flags) {
 
   if (channel) {
     const credentials = loadCredentials();
+    const what = `channel token "${channel}"`;
     if (!credentials.channels[channel]) {
-      credentials.channels[channel] = generateChannelToken();
-      credentials.hosts[`channel:${channel}`] = hostOf(config.apiUrl);
+      // Made now, for this host; its host is recorded once the server
+      // accepts it.
+      const fresh = generateChannelToken();
+      credentials.channels[channel] = fresh;
       saveCredentials(credentials);
+      const host = hostOf(config.apiUrl);
+      payload.channel = bindSecret(fresh, host, what, () =>
+        mutateCredentials((saved) => {
+          saved.hosts[`channel:${channel}`] = host;
+        }),
+      );
+    } else {
+      payload.channel = storedSecret(
+        `channel:${channel}`,
+        credentials.channels[channel],
+        what,
+        flags,
+      );
     }
-    payload.channel = storedSecret(
-      `channel:${channel}`,
-      credentials.channels[channel],
-      `channel token "${channel}"`,
-      flags,
-    );
   }
 
   const orgId = flags.org ?? artifact.org ?? null;
@@ -2097,6 +2114,8 @@ async function commandLive(rest, flags) {
 // The value itself is never printed: it goes to a 0600 file or the clipboard.
 const OWNER_KEY_FILE = () =>
   join(homedir(), ".config/open-artifacts/owner-key");
+const OWNER_KEY_HOST_FILE = () =>
+  join(homedir(), ".config/open-artifacts/owner-key-host");
 
 const newAccessKey = () => `oak_${randomBytes(32).toString("base64url")}`;
 
@@ -2150,16 +2169,29 @@ async function commandKeys(sub, rest, flags) {
     );
     return;
   }
-  // The owner key opens everything, so its host comes only from --api or the
-  // global config, never from a project config or OPEN_ARTIFACTS_URL.
-  const keysHost = flags.api ?? readJson(GLOBAL_CONFIG(), {}).apiUrl;
-  if (!keysHost) {
+  // The owner key opens everything. Its host is the one recorded in
+  // ~/.config/open-artifacts/owner-key-host after the first accepted call;
+  // before that, only --api. Never a config file or OPEN_ARTIFACTS_URL.
+  const hostFile = OWNER_KEY_HOST_FILE();
+  const recorded = existsSync(hostFile)
+    ? readFileSync(hostFile, "utf8").trim()
+    : null;
+  const keysUrl = (flags.api ?? recorded)?.replace(/\/+$/, "");
+  if (!keysUrl) {
     fail(
-      "keys commands need --api <url> or apiUrl in ~/.config/open-artifacts/config.json (a project config is never used for the owner key)",
+      "keys commands need --api <url> the first time; the host is recorded once the server accepts the owner key.",
     );
   }
-  const base = `${keysHost.replace(/\/+$/, "")}/api/keys`;
-  const ownerKeyBound = () => bindSecret(ownerKey(), hostOf(base), "owner key");
+  const base = `${keysUrl}/api/keys`;
+  const ownerKeyBound = () =>
+    bindSecret(
+      ownerKey(),
+      recorded ? hostOf(recorded) : hostOf(keysUrl),
+      "owner key",
+      recorded
+        ? undefined
+        : () => writeFileSync(hostFile, `${keysUrl}\n`, { mode: 0o600 }),
+    );
   if (sub === "create") {
     const groups = (flags.group ?? "")
       .split(",")
@@ -2187,6 +2219,10 @@ async function commandKeys(sub, rest, flags) {
       process.on("exit", () => {
         if (!registered) rmSync(out, { force: true });
       });
+      // Ctrl-C / kill do not fire "exit" by themselves; exiting does.
+      for (const signal of ["SIGINT", "SIGTERM"]) {
+        process.on(signal, () => process.exit(130));
+      }
       writeSecretFile(out, key);
     } else {
       const copied = spawnSync("pbcopy", { input: key });

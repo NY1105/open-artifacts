@@ -178,19 +178,23 @@ affected by keys: they still need their password. A page cannot be both
 key-gated and password-protected (a browser could never open it); the CLI and
 the server refuse that pair.
 
-The `keys` commands send the owner key only to `--api <url>` or the `apiUrl`
-in `~/.config/open-artifacts/config.json`, never to a host named by a
-project's `.artifacts/config.json` or `OPEN_ARTIFACTS_URL`. Every CLI request
+The first `keys` command needs `--api <url>`; after the server accepts the
+owner key, that host is recorded and used from then on. A project config or
+`OPEN_ARTIFACTS_URL` never chooses it. Every CLI request
 uses https (plain http only for localhost), never follows a redirect, and
 refuses a URL with a user name in it.
 
-Every secret the CLI sends is bound to one host, and is never sent to another:
-- `--token`, `OPEN_ARTIFACTS_API_KEY` / `_TOKEN` and the global `createToken`:
-  the host from `--api`, else the global config (`OPEN_ARTIFACTS_URL` must name
-  the same host unless `--api` is given).
-- A project `createToken`: the `apiUrl` in the same config file.
-- The `sk_` login key, per-page write tokens and channel tokens in
-  `.artifacts/credentials.json`: the host saved next to them when they were
-  made (`hosts` in that file). A file from before hosts were saved is taken to
-  belong to the global config's host; to bind an old secret to another host,
-  pass `--api <its host>` once.
+The CLI never guesses which host a secret belongs to. A secret goes only to
+the host recorded for it when it was made, or, if none is recorded, to the
+host typed with `--api` on that command. Otherwise it refuses and says so.
+- A `createToken` (global or project config): the `apiUrl` in the same file.
+- `OPEN_ARTIFACTS_TOKEN` / `_API_KEY`: `--api`, else `OPEN_ARTIFACTS_URL`
+  (which must name the global config's host when one is set).
+- `--token`: only with `--api`.
+- The `sk_` login key, write tokens and channel tokens in
+  `.artifacts/credentials.json`: the host saved in `hosts` once that host
+  accepted them. **An old credentials.json (no `hosts`) needs `--api <host>`
+  once**; the host is saved only after the server answers with success.
+- The owner key: `~/.config/open-artifacts/owner-key-host`, written after the
+  first accepted `keys` call; the first call needs `--api <url>`.
+A recorded host always wins: `--api` cannot send that secret anywhere else.
