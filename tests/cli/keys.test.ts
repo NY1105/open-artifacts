@@ -669,37 +669,50 @@ describe("round 3: no guessed hosts", () => {
     expect(seenOther).toHaveLength(0);
   });
 
-  it("D: Ctrl-C during keys create --out removes the file", async () => {
-    const outFile = join(project, "slow.key");
-    const child = spawn(
-      process.execPath,
-      [
-        SCRIPT,
-        "keys",
-        "create",
-        "--group",
-        "team",
-        "--label",
-        "Slow",
-        "--out",
-        outFile,
-      ],
-      {
-        cwd: project,
-        env: {
-          PATH: process.env.PATH ?? "",
-          HOME: home,
-          OPEN_ARTIFACTS_OWNER_KEY: "oak_owner_kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+  // D: Ctrl-C (INT), closing the terminal (HUP), Ctrl-\ (QUIT) and kill
+  // (TERM) all remove the file and exit with 128 + the signal number.
+  it.each([
+    ["SIGINT", 130],
+    ["SIGHUP", 129],
+    ["SIGQUIT", 131],
+    ["SIGTERM", 143],
+  ] as const)(
+    "D: %s during keys create --out removes the file",
+    async (signal, code) => {
+      const outFile = join(project, "slow.key");
+      const child = spawn(
+        process.execPath,
+        [
+          SCRIPT,
+          "keys",
+          "create",
+          "--group",
+          "team",
+          "--label",
+          "Slow",
+          "--out",
+          outFile,
+        ],
+        {
+          cwd: project,
+          env: {
+            PATH: process.env.PATH ?? "",
+            HOME: home,
+            OPEN_ARTIFACTS_OWNER_KEY:
+              "oak_owner_kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+          },
         },
-      },
-    );
-    const exited = new Promise((done) => child.on("exit", done));
-    for (let i = 0; i < 100 && !existsSync(outFile); i += 1) {
-      await new Promise((done) => setTimeout(done, 20));
-    }
-    expect(existsSync(outFile)).toBe(true);
-    child.kill("SIGINT");
-    await exited;
-    expect(existsSync(outFile)).toBe(false);
-  });
+      );
+      const exited = new Promise<number | null>((done) =>
+        child.on("exit", (exitCode) => done(exitCode)),
+      );
+      for (let i = 0; i < 100 && !existsSync(outFile); i += 1) {
+        await new Promise((done) => setTimeout(done, 20));
+      }
+      expect(existsSync(outFile)).toBe(true);
+      child.kill(signal);
+      expect(await exited).toBe(code);
+      expect(existsSync(outFile)).toBe(false);
+    },
+  );
 });
