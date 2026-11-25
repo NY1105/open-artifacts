@@ -4291,6 +4291,175 @@ export function badVersionPage(
   });
 }
 
+const DIRECTORY_CSS = `
+.oa-dir{max-width:64rem;margin:0 auto;padding:1rem .75rem 2rem}
+.oa-dir .oa-unlock{min-height:calc(100dvh - var(--oa-header-h) - 3rem)}
+.oa-dir [hidden]{display:none}
+.oa-dir-tools{display:flex;flex-wrap:wrap;gap:.6rem;margin-bottom:.75rem}
+.oa-dir-tools input,.oa-dir-tools select{height:28px;padding:0 .6rem;border:1px solid var(--oa-border);border-radius:6px;background:var(--oa-bg);color:var(--oa-fg);font:inherit;font-size:.75rem}
+.oa-dir-tools input{flex:1 1 14rem;min-width:0}
+.oa-dir-tools input:focus-visible,.oa-dir-tools select:focus-visible{outline:none;border-color:var(--oa-accent);box-shadow:var(--oa-focus-ring)}
+@media (pointer:coarse){.oa-dir-tools input,.oa-dir-tools select{height:44px}}
+.oa-dir-count{margin:0 0 .4rem;color:var(--oa-muted);font-size:.72rem;font-variant-numeric:tabular-nums}
+.oa-dir-rows{list-style:none;margin:0;padding:0;border:1px solid var(--oa-border);border-radius:8px;overflow:hidden}
+.oa-dir-rows:empty{display:none}
+.oa-dir-rows li+li{border-top:1px solid var(--oa-border)}
+.oa-dir-rows a{display:grid;grid-template-columns:1.5rem minmax(0,1fr) auto;gap:.2rem .6rem;padding:.6rem .75rem;color:var(--oa-fg);text-decoration:none}
+@media (hover:hover) and (pointer:fine){.oa-dir-rows a:hover{background:var(--oa-surface)}}
+.oa-dir-rows a:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--oa-accent)}
+.oa-dir-fav{grid-row:span 2;font-size:1rem;line-height:1.35}
+.oa-dir-title{font-weight:600;font-size:.875rem;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oa-dir-desc{grid-column:2/4;color:var(--oa-muted);font-size:.8rem;line-height:1.5;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.oa-dir-desc:empty{display:none}
+.oa-dir-meta{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;justify-content:flex-end;color:var(--oa-muted);font-size:.72rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+.oa-dir-tag{border:1px solid var(--oa-border);border-radius:4px;padding:0 .3rem;font-size:.7rem;color:var(--oa-fg)}
+.oa-dir-empty{margin:1rem 0;color:var(--oa-muted);font-size:.8rem}
+@media (max-width:52rem){.oa-dir-rows a{grid-template-columns:1.5rem minmax(0,1fr)}.oa-dir-meta{grid-column:2;justify-content:flex-start}.oa-dir-desc{grid-column:2}}
+`;
+
+const DIRECTORY_SCRIPT = `
+(function(){
+  var KEY="oa-key";
+  function getKey(){try{return localStorage.getItem(KEY)}catch(e){return null}}
+  function setKey(v){try{localStorage.setItem(KEY,v)}catch(e){}}
+  function $(id){return document.getElementById(id)}
+  var form=$("oa-key-form"),input=$("oa-key"),button=$("oa-submit"),error=$("oa-error");
+  var locked=$("oa-dir-locked"),list=$("oa-dir-list"),rows=$("oa-dir-rows"),count=$("oa-dir-count"),empty=$("oa-dir-empty");
+  var q=$("oa-dir-q"),group=$("oa-dir-group"),lock=$("oa-dir-lock");
+  var data=[];
+  var MESSAGES={denied:"That key is not valid.",limited:"Too many wrong keys. Wait a minute, then try again.",error:"Could not reach the server. Try again."};
+  function span(cls,text){var el=document.createElement("span");el.className=cls;el.textContent=text;return el}
+  function ago(iso){
+    var t=Date.parse(iso);if(isNaN(t))return "";
+    var s=(Date.now()-t)/1000;
+    if(s<3600)return Math.max(1,Math.round(s/60))+" min ago";
+    if(s<86400)return Math.round(s/3600)+" h ago";
+    if(s<604800)return Math.round(s/86400)+" d ago";
+    var d=new Date(t),opts={day:"numeric",month:"short"};
+    if(d.getFullYear()!==new Date().getFullYear())opts.year="numeric";
+    return d.toLocaleDateString(undefined,opts);
+  }
+  function fillGroups(){
+    var seen={},none=false;
+    data.forEach(function(a){if(a.group)seen[a.group]=1;else none=true});
+    Object.keys(seen).sort().forEach(function(g){var o=document.createElement("option");o.value=g;o.textContent=g;group.appendChild(o)});
+    if(none&&Object.keys(seen).length){var o=document.createElement("option");o.value="-";o.textContent="No group";group.appendChild(o)}
+    group.hidden=group.options.length<2;
+  }
+  function render(){
+    var term=q.value.trim().toLowerCase(),g=group.value,l=lock.value,shown=0;
+    rows.textContent="";
+    data.forEach(function(a){
+      if(term&&(a.title+" "+a.description).toLowerCase().indexOf(term)===-1)return;
+      if(g==="-"?a.group!==null:(g&&a.group!==g))return;
+      if(l==="password"&&!a.protected)return;
+      if(l==="open"&&a.protected)return;
+      shown++;
+      var li=document.createElement("li"),link=document.createElement("a");
+      link.href="/a/"+encodeURIComponent(a.id);
+      var fav=span("oa-dir-fav",a.favicon);fav.setAttribute("aria-hidden","true");
+      var meta=span("oa-dir-meta","");
+      if(a.group)meta.appendChild(span("oa-dir-tag",a.group));
+      else if(a.visibility==="private")meta.appendChild(span("oa-dir-tag","owner only"));
+      else meta.appendChild(span("oa-dir-tag","open link"));
+      if(a.protected)meta.appendChild(span("oa-dir-tag","Password"));
+      var time=document.createElement("time");time.dateTime=a.updatedAt;time.textContent=ago(a.updatedAt);time.title=new Date(a.updatedAt).toLocaleString();
+      meta.appendChild(time);
+      link.appendChild(fav);link.appendChild(span("oa-dir-title",a.title));link.appendChild(meta);link.appendChild(span("oa-dir-desc",a.description));
+      li.appendChild(link);rows.appendChild(li);
+    });
+    count.textContent=shown+" of "+data.length+" pages \\u00b7 newest first";
+    empty.hidden=shown>0;
+  }
+  async function load(key){
+    var res=await fetch("/api/directory",{headers:{"x-oa-key":key},cache:"no-store"});
+    if(res.status===429)return "limited";
+    if(!res.ok)return "denied";
+    data=(await res.json()).artifacts||[];
+    locked.hidden=true;list.hidden=false;
+    fillGroups();render();q.focus();
+    return "ok";
+  }
+  [q,group,lock].forEach(function(el){el.addEventListener("input",render)});
+  form.addEventListener("submit",async function(event){
+    event.preventDefault();
+    error.textContent="";
+    var key=input.value.trim();if(!key)return;
+    button.disabled=true;
+    var result=await load(key).catch(function(){return "error"});
+    button.disabled=false;
+    if(result==="ok"){setKey(key);input.value="";if(window.__oaKeyChip)window.__oaKeyChip();return}
+    error.textContent=MESSAGES[result];input.focus();input.select();
+  });
+  (async function(){
+    var saved=getKey();
+    if(saved){
+      var result=await load(saved).catch(function(){return "error"});
+      if(result==="ok")return;
+      error.textContent=result==="denied"?"The key saved in this browser is not valid.":MESSAGES[result];
+    }
+    input.focus();
+  })();
+})();
+`;
+
+export interface DirectoryPageOptions {
+  brand: Brand;
+  branded: boolean;
+  brandUrl?: string | null;
+  nonce: string;
+}
+
+// GET /directory. The HTML never holds a row: without a valid saved key it
+// shows only the key box; with one, its script fetches /api/directory with
+// the X-OA-Key header and renders the rows client-side (textContent only).
+export function directoryPage(options: DirectoryPageOptions): string {
+  const { brand, branded, brandUrl, nonce } = options;
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Directory · ${escapeHtml(brand.name)}</title>
+<link rel="icon" href="${faviconDataUri("📚")}">
+<style>${RESET_CSS}${UNLOCK_CSS}${ACCOUNT_CSS}${DIRECTORY_CSS}</style>
+</head>
+<body>
+${headerHtml("📚", "Directory", brand, branded, brandUrl)}
+<main class="oa-dir">
+  <div class="oa-unlock" id="oa-dir-locked">
+    <form class="oa-card" id="oa-key-form">
+      <div class="oa-emoji">🔑</div>
+      <h1>Enter your access key</h1>
+      <p id="oa-help">The directory lists the pages your key opens. The key is saved in this browser, so you only type it once.</p>
+      <label class="oa-label" for="oa-key">Access key</label>
+      <input id="oa-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="oa-help oa-error" required>
+      <button id="oa-submit" type="submit">Show pages</button>
+      <div class="oa-error" id="oa-error" role="alert"></div>
+    </form>
+  </div>
+  <section id="oa-dir-list" aria-label="Pages" hidden>
+    <div class="oa-dir-tools">
+      <input type="search" id="oa-dir-q" placeholder="Search title or description" aria-label="Search title or description">
+      <select id="oa-dir-group" aria-label="Group"><option value="">All groups</option></select>
+      <select id="oa-dir-lock" aria-label="Password"><option value="">Any page</option><option value="password">With password</option><option value="open">Without password</option></select>
+    </div>
+    <p class="oa-dir-count" id="oa-dir-count" aria-live="polite"></p>
+    <ul class="oa-dir-rows" id="oa-dir-rows"></ul>
+    <p class="oa-dir-empty" id="oa-dir-empty" hidden>No pages match.</p>
+  </section>
+</main>
+<script nonce="${nonce}">${DIRECTORY_SCRIPT}</script>
+<script nonce="${nonce}">${THEME_SCRIPT}</script>
+<script nonce="${nonce}">${LAYOUT_SCRIPT}</script>
+<script nonce="${nonce}">${HEADER_SCRIPT}</script>
+<script nonce="${nonce}">${KEY_CHIP_SCRIPT}</script>
+</body>
+</html>
+`;
+}
+
 export interface KeyShellOptions {
   brand: Brand;
   branded: boolean;

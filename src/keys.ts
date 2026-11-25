@@ -17,7 +17,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { AppContext } from "./api";
-import { storeFrom } from "./api";
+import { artifactUrl, storeFrom } from "./api";
 import type { Authorizer } from "./authorizer";
 import { GROUP_PATTERN, validateVisibility } from "./authorizer";
 import type { AccessKeyMeta } from "./store";
@@ -156,6 +156,31 @@ export function keyAuthorizer(base: Authorizer): Authorizer {
 
 // /api/key (who am I) and the owner-only /api/keys admin routes.
 export const keysApi = new Hono<AppContext>();
+
+// The directory list. Only for a valid key: the owner sees every page, a
+// viewer key sees the "org" pages of its groups. Public pages are unlisted
+// links, so they are never listed for a viewer key or without a key.
+keysApi.get("/directory", async (c) => {
+  const grant = await keyGrant(c);
+  if (grant.kind !== "owner" && grant.kind !== "viewer") {
+    return c.json({ error: "a valid key is required" }, 401);
+  }
+  const records = await storeFrom(c).listArtifacts();
+  const artifacts = records
+    .filter((record) => canViewWithKey(grant, record))
+    .map((record) => ({
+      id: record.id,
+      url: artifactUrl(c, record.id),
+      title: record.title,
+      description: record.description,
+      favicon: record.favicon,
+      updatedAt: record.updatedAt,
+      protected: record.encrypted,
+      visibility: record.visibility,
+      group: record.orgId,
+    }));
+  return c.json({ artifacts });
+});
 
 keysApi.get("/key", async (c) => {
   const grant = await keyGrant(c);

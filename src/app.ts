@@ -26,6 +26,7 @@ import { renderOgCardPng } from "./og";
 import type { ArtifactRecord, ArtifactStore } from "./store";
 import {
   badVersionPage,
+  directoryPage,
   frameDocument,
   generateNonce,
   hostHeaders,
@@ -419,6 +420,20 @@ export function createApp(
         "x-content-type-options": "nosniff",
       },
     });
+  });
+
+  // Directory of artifacts (rows come from /api/directory with a key).
+  app.get("/directory", (c) => {
+    const nonce = generateNonce();
+    return new Response(
+      directoryPage({
+        brand: brandFor(c.env),
+        branded: hasBrandConfig(c.env),
+        brandUrl: c.env.BRAND_URL ?? null,
+        nonce,
+      }),
+      { headers: hostHeaders(nonce) },
+    );
   });
 
   app.get("/health", (c) => c.json({ ok: true }));
