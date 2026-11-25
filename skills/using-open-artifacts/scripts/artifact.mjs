@@ -79,6 +79,9 @@ function loadCredentials() {
     channels: value.channels ?? {},
     passwords: value.passwords ?? {},
     namedPasswords: value.namedPasswords ?? {},
+    // Host each stored secret belongs to: "apiKey", "token:<id>",
+    // "channel:<name>". See bindSecret().
+    hosts: value.hosts ?? {},
   };
 }
 
@@ -86,13 +89,20 @@ function resolveAuthToken(flags) {
   return resolveAuth(flags).token;
 }
 
-// Returns the create/API token and where it came from. The source decides
-// whether the token may go to a host named only by a project config.
+// Returns the create/API token and registers it with the one host it may go
+// to (see bindSecret):
+// - --token, OPEN_ARTIFACTS_API_KEY / _TOKEN and the global createToken belong
+//   to the owner's host (--api, else the global config, else
+//   OPEN_ARTIFACTS_URL when there is no global config);
+// - a project createToken belongs to the apiUrl in the same config file;
+// - the stored sk_ login key belongs to the host that issued it.
 function resolveAuth(flags) {
-  const found = (token, source) => ({ token, source });
-  if (flags.token) return found(flags.token, "flag");
+  const owned = (token, what) => ({
+    token: bindSecret(token, ownerHost(flags), what),
+  });
+  if (flags.token) return owned(flags.token, "--token value");
   if (process.env.OPEN_ARTIFACTS_API_KEY) {
-    return found(process.env.OPEN_ARTIFACTS_API_KEY, "env");
+    return owned(process.env.OPEN_ARTIFACTS_API_KEY, "OPEN_ARTIFACTS_API_KEY");
   }
   // A logged-in sk_ is the valid create credential for a login-gated instance;
   // it wins over OPEN_ARTIFACTS_TOKEN / config createToken (which are
@@ -100,25 +110,115 @@ function resolveAuth(flags) {
   // anonymous on a SaaS instance, hiding the artifact from the user's
   // dashboard). Explicit --token / OPEN_ARTIFACTS_API_KEY still override it.
   const credentials = loadCredentials();
-  if (credentials.apiKey) return found(credentials.apiKey, "project");
-  if (process.env.OPEN_ARTIFACTS_TOKEN) {
-    return found(process.env.OPEN_ARTIFACTS_TOKEN, "env");
+  if (credentials.apiKey) {
+    return {
+      token: storedSecret("apiKey", credentials.apiKey, "login key", flags),
+    };
   }
-  const project = {
-    ...readJson(CONFIG.shared, {}),
-    ...readJson(CONFIG.local, {}),
-  };
-  const global = readJson(
-    join(homedir(), ".config/open-artifacts/config.json"),
-    {},
-  );
-  if (project.createToken) return found(project.createToken, "project");
-  if (global.createToken) return found(global.createToken, "global");
-  return found(null, null);
+  if (process.env.OPEN_ARTIFACTS_TOKEN) {
+    return owned(process.env.OPEN_ARTIFACTS_TOKEN, "OPEN_ARTIFACTS_TOKEN");
+  }
+  for (const file of [CONFIG.local, CONFIG.shared]) {
+    const config = readJson(file, {});
+    if (config.createToken) {
+      const host = config.apiUrl ? hostOf(config.apiUrl) : ownerHost(flags);
+      return {
+        token: bindSecret(config.createToken, host, `createToken in ${file}`),
+      };
+    }
+  }
+  const global = readJson(GLOBAL_CONFIG(), {});
+  if (global.createToken) {
+    return owned(global.createToken, "global createToken");
+  }
+  return { token: null };
 }
 
 const GLOBAL_CONFIG = () =>
   join(homedir(), ".config/open-artifacts/config.json");
+
+// --- Secret-to-host binding --------------------------------------------------
+// Every secret this CLI sends is registered with the one host it belongs to.
+// secureFetch() refuses to send a registered secret to any other host, and
+// refuses any Authorization / X-OA-Key / channel value that was never
+// registered, so a new code path cannot forget the check (fails closed).
+const SECRET_HOSTS = new Map(); // value -> { host, what }
+
+function bindSecret(value, host, what) {
+  if (value) SECRET_HOSTS.set(value, { host, what });
+  return value;
+}
+
+// The host the owner chose outside this project: --api, else the global
+// config, else OPEN_ARTIFACTS_URL when there is no global config.
+function ownerHost(flags) {
+  const url =
+    flags.api ??
+    readJson(GLOBAL_CONFIG(), {}).apiUrl ??
+    process.env.OPEN_ARTIFACTS_URL;
+  return url ? hostOf(url) : null;
+}
+
+// A secret kept in this project's credentials.json, with its host saved next
+// to it when it was written (login, create). A file from before hosts were
+// saved: the secret is taken to belong to the owner's host (--api, else the
+// global config), and that host is saved now. That is also how to re-bind an
+// old secret: pass --api <the host it belongs to> once.
+function storedSecret(key, value, what, flags) {
+  if (!value) return value;
+  let host = loadCredentials().hosts[key];
+  if (!host) {
+    host = ownerHost(flags);
+    if (host) {
+      mutateCredentials((credentials) => {
+        credentials.hosts[key] = host;
+      });
+    }
+  }
+  return bindSecret(value, host ?? null, what);
+}
+
+function writeToken(id, flags) {
+  return storedSecret(
+    `token:${id}`,
+    loadCredentials().tokens[id],
+    `write token for ${id}`,
+    flags,
+  );
+}
+
+function secretsIn(init) {
+  const headers = init.headers ?? {};
+  const out = [];
+  if (headers.authorization) {
+    out.push(headers.authorization.replace(/^Bearer /, ""));
+  }
+  if (headers["x-oa-key"]) out.push(headers["x-oa-key"]);
+  if (typeof init.body === "string") {
+    try {
+      const body = JSON.parse(init.body);
+      if (typeof body?.channel === "string") out.push(body.channel);
+    } catch {}
+  }
+  return out;
+}
+
+function checkSecretHosts(url, init) {
+  const host = hostOf(url);
+  for (const value of secretsIn(init)) {
+    const bound = SECRET_HOSTS.get(value);
+    if (!bound) {
+      fail("a secret with no known host was about to be sent; not sending it.");
+    }
+    if (bound.host !== host) {
+      fail(
+        `not sending your ${bound.what} to ${host}: it belongs to ${bound.host ?? "no host yet (no --api and no apiUrl in ~/.config/open-artifacts/config.json)"}. ` +
+          "A token from the command line, the environment or the global config goes only to --api or the global config's host. " +
+          "A login key, write token or channel token only works on the host that issued it; one saved before hosts were recorded is bound with --api <its host> once.",
+      );
+    }
+  }
+}
 
 const hostOf = (url) => {
   try {
@@ -133,10 +233,7 @@ function loadConfig(flags) {
     ...readJson(CONFIG.shared, {}),
     ...readJson(CONFIG.local, {}),
   };
-  const global = readJson(
-    join(homedir(), ".config/open-artifacts/config.json"),
-    {},
-  );
+  const global = readJson(GLOBAL_CONFIG(), {});
   const apiUrl =
     flags.api ??
     process.env.OPEN_ARTIFACTS_URL ??
@@ -147,25 +244,19 @@ function loadConfig(flags) {
       'no instance configured. Set OPEN_ARTIFACTS_URL, pass --api <url>, or write .artifacts/config.json {"apiUrl": "https://..."}',
     );
   }
-  const auth = resolveAuth(flags);
-  // A token that did not come from this project (global config, env) never
-  // goes to a host that only this project's config names, unless it is the
-  // same host as the global config. Else a cloned repo could collect it.
-  const hostFromProject =
-    flags.api === undefined &&
-    process.env.OPEN_ARTIFACTS_URL === undefined &&
-    project.apiUrl !== undefined;
+  // OPEN_ARTIFACTS_URL (a project .envrc can set it) must name the global
+  // config's host; only --api on the command line chooses another one.
   if (
-    auth.token &&
-    hostFromProject &&
-    auth.source !== "project" &&
-    auth.source !== "flag" &&
-    hostOf(project.apiUrl) !== hostOf(global.apiUrl ?? "")
+    flags.api === undefined &&
+    process.env.OPEN_ARTIFACTS_URL !== undefined &&
+    global.apiUrl !== undefined &&
+    hostOf(process.env.OPEN_ARTIFACTS_URL) !== hostOf(global.apiUrl)
   ) {
     fail(
-      `this project's .artifacts/config.json names ${hostOf(project.apiUrl)}, but your token is for ${global.apiUrl ? hostOf(global.apiUrl) : "no host in ~/.config/open-artifacts/config.json"}. Not sending it. To go on, pass --api <url> with the host you mean, or remove apiUrl from the project config.`,
+      `OPEN_ARTIFACTS_URL names ${hostOf(process.env.OPEN_ARTIFACTS_URL)}, but ~/.config/open-artifacts/config.json names ${hostOf(global.apiUrl)}. Not going on. Pass --api <url> to choose the host on the command line.`,
     );
   }
+  const auth = resolveAuth(flags);
   return {
     apiUrl: apiUrl.replace(/\/+$/, ""),
     authToken: auth.token,
@@ -185,6 +276,9 @@ function checkSecretUrl(url) {
   } catch {
     fail(`not a valid URL: ${url}`);
   }
+  if (u.username || u.password) {
+    fail(`refusing a URL with a user name or password in it: ${u.host}`);
+  }
   if (u.protocol === "https:") return;
   if (u.protocol === "http:" && LOCAL_HOSTS.has(u.hostname)) return;
   fail(
@@ -194,6 +288,7 @@ function checkSecretUrl(url) {
 
 function secureFetch(url, init) {
   checkSecretUrl(url);
+  checkSecretHosts(url, init);
   return fetch(url, { ...init, redirect: "error" });
 }
 
@@ -569,6 +664,16 @@ function generateChannelToken() {
     .replace(/=+$/, "")}`;
 }
 
+// The server refuses this too: a key-gated page with a password can never
+// open in a browser. Used by create and update.
+function refuseGateWithPassword(visibility, payload) {
+  if (payload.encrypted && (visibility === "org" || visibility === "private")) {
+    fail(
+      `a page cannot have both an access-key gate (visibility ${visibility}) and a password. Use --visibility public with the password, or drop the password.`,
+    );
+  }
+}
+
 // Resolve the production level: --level 1|2|3 wins, then the boolean aliases
 // --simple / --interactive / --rich, then null (agent decides from the brief).
 async function commandCreate(recipePath, flags) {
@@ -591,9 +696,15 @@ async function commandCreate(recipePath, flags) {
     const credentials = loadCredentials();
     if (!credentials.channels[channel]) {
       credentials.channels[channel] = generateChannelToken();
+      credentials.hosts[`channel:${channel}`] = hostOf(config.apiUrl);
       saveCredentials(credentials);
     }
-    payload.channel = credentials.channels[channel];
+    payload.channel = storedSecret(
+      `channel:${channel}`,
+      credentials.channels[channel],
+      `channel token "${channel}"`,
+      flags,
+    );
   }
 
   const orgId = flags.org ?? artifact.org ?? null;
@@ -601,13 +712,7 @@ async function commandCreate(recipePath, flags) {
     flags.visibility ??
     artifact.visibility ??
     (config.authToken?.startsWith("sk_") ? "private" : undefined);
-  if (payload.encrypted && (visibility === "org" || visibility === "private")) {
-    // The server refuses this too: a key-gated page with a password can never
-    // open in a browser.
-    fail(
-      `a page cannot have both an access-key gate (visibility ${visibility}) and a password. Use --visibility public with the password, or drop the password.`,
-    );
-  }
+  refuseGateWithPassword(visibility, payload);
   if (orgId) payload.orgId = orgId;
   if (visibility) payload.visibility = visibility;
 
@@ -668,7 +773,10 @@ async function commandCreate(recipePath, flags) {
 
   if (json.writeToken || password) {
     const credentials = loadCredentials();
-    if (json.writeToken) credentials.tokens[json.id] = json.writeToken;
+    if (json.writeToken) {
+      credentials.tokens[json.id] = json.writeToken;
+      credentials.hosts[`token:${json.id}`] = hostOf(config.apiUrl);
+    }
     if (password) {
       credentials.passwords[json.id] = password;
       credentials.namedPasswords[
@@ -739,8 +847,7 @@ async function commandUpdate(
   const config = loadConfig(flags);
   const merged = loadManifest();
   const entry = findEntry(merged, id);
-  const credentials = loadCredentials();
-  const token = credentials.tokens[id];
+  const token = writeToken(id, flags);
   if (!token) fail(`no write token for ${id} in ${CREDENTIALS_PATH}`);
   const sourceRecipe = recipePath ?? entry.recipe;
   if (!sourceRecipe) {
@@ -749,6 +856,7 @@ async function commandUpdate(
   }
   const prepared = await prepareRecipePayload(sourceRecipe, flags, id);
   const { artifact, build, password, payload } = prepared;
+  refuseGateWithPassword(entry.visibility ?? artifact.visibility, payload);
   if (!flags.force) payload.baseVersion = entry.version;
   if (flags.force) payload.force = true;
 
@@ -832,7 +940,7 @@ async function commandDelete(id, flags) {
   findEntry(merged, id);
   // Read only to authorize the request; the write-back re-reads (mutateCredentials)
   // so a concurrent credentials write during the DELETE round-trip is not lost.
-  const token = loadCredentials().tokens[id];
+  const token = writeToken(id, flags);
   if (!token) fail(`no write token for ${id} in ${CREDENTIALS_PATH}`);
 
   const { status, json } = await request(
@@ -849,6 +957,7 @@ async function commandDelete(id, flags) {
   saveManifest(manifest, local);
   mutateCredentials((credentials) => {
     delete credentials.tokens[id];
+    delete credentials.hosts[`token:${id}`];
     if (credentials.passwords) delete credentials.passwords[id];
   });
   console.error(`deleted artifact ${id}`);
@@ -1066,7 +1175,7 @@ async function commandShow(id, flags) {
   const credentials = loadCredentials();
   // Prefer sk_/API key so private SaaS artifacts pass authorizeView; fall back
   // to the per-artifact wt_ for self-hosted capability-only deploys.
-  const token = resolveAuthToken(flags) ?? credentials.tokens[id];
+  const token = resolveAuthToken(flags) ?? writeToken(id, flags);
   const url = `${config.apiUrl}/api/artifacts/${id}/raw${
     flags.v ? `?v=${flags.v}` : ""
   }`;
@@ -1327,7 +1436,7 @@ async function commandMigrate(id, flags) {
   // Read only to authorize the request; the write-back re-reads
   // (mutateCredentials) so a concurrent credentials write during migrate's
   // long round-trip (GET raw, then build) is not lost.
-  const token = loadCredentials().tokens[id];
+  const token = writeToken(id, flags);
   const { status, json, text } = await request(
     "GET",
     `${config.apiUrl}/api/artifacts/${id}/raw`,
@@ -1612,6 +1721,7 @@ async function commandLogin(flags) {
   }
   mutateCredentials((credentials) => {
     credentials.apiKey = apiKey;
+    credentials.hosts.apiKey = hostOf(config.apiUrl);
   });
   console.error("logged in; API key stored in credentials.json");
 }
@@ -1619,6 +1729,7 @@ async function commandLogin(flags) {
 function commandLogout() {
   mutateCredentials((credentials) => {
     delete credentials.apiKey;
+    delete credentials.hosts.apiKey;
   });
   console.error("logged out; removed stored API key");
 }
@@ -1628,7 +1739,9 @@ async function commandWhoami(flags) {
   // whoami must use an sk_ only — resolveAuthToken may return createToken /
   // OPEN_ARTIFACTS_TOKEN ahead of a stored API key, so prefer sk_ explicitly.
   const token = resolveAuthToken(flags);
-  const sk = token?.startsWith("sk_") ? token : loadCredentials().apiKey;
+  const sk = token?.startsWith("sk_")
+    ? token
+    : storedSecret("apiKey", loadCredentials().apiKey, "login key", flags);
   if (!sk?.startsWith("sk_")) {
     fail(
       "not logged in; run the CLI's `login` command on a SaaS instance first",
@@ -1669,7 +1782,9 @@ async function commandLive(rest, flags) {
       "usage: artifact.mjs live <id> [--reply <eid> <status> --version <n>]",
     );
   const token = resolveAuthToken(flags);
-  const sk = token?.startsWith("sk_") ? token : loadCredentials().apiKey;
+  const sk = token?.startsWith("sk_")
+    ? token
+    : storedSecret("apiKey", loadCredentials().apiKey, "login key", flags);
   if (!sk?.startsWith("sk_")) {
     fail(
       "not logged in; run the CLI's `login` command on a SaaS instance first",
@@ -2037,13 +2152,14 @@ async function commandKeys(sub, rest, flags) {
   }
   // The owner key opens everything, so its host comes only from --api or the
   // global config, never from a project config or OPEN_ARTIFACTS_URL.
-  const ownerHost = flags.api ?? readJson(GLOBAL_CONFIG(), {}).apiUrl;
-  if (!ownerHost) {
+  const keysHost = flags.api ?? readJson(GLOBAL_CONFIG(), {}).apiUrl;
+  if (!keysHost) {
     fail(
       "keys commands need --api <url> or apiUrl in ~/.config/open-artifacts/config.json (a project config is never used for the owner key)",
     );
   }
-  const base = `${ownerHost.replace(/\/+$/, "")}/api/keys`;
+  const base = `${keysHost.replace(/\/+$/, "")}/api/keys`;
+  const ownerKeyBound = () => bindSecret(ownerKey(), hostOf(base), "owner key");
   if (sub === "create") {
     const groups = (flags.group ?? "")
       .split(",")
@@ -2058,12 +2174,19 @@ async function commandKeys(sub, rest, flags) {
     if (!out && spawnSync("which", ["pbcopy"]).status !== 0) {
       fail("no clipboard (pbcopy) here; pass --out <file> to save the key");
     }
-    const owner = ownerKey();
+    const owner = ownerKeyBound();
     const key = newAccessKey();
     // Hand the value over first, then register it. If the hand-over fails,
-    // nothing is registered; if registering fails, the file is removed. So
-    // a working key that nobody holds can never exist.
+    // nothing is registered; if registering fails or the CLI exits for any
+    // reason before it is done (bad URL, redirect, network error), the file
+    // is removed. So a working key that nobody holds can never exist, and no
+    // file holds a key the server does not know.
+    checkSecretUrl(base);
+    let registered = false;
     if (out) {
+      process.on("exit", () => {
+        if (!registered) rmSync(out, { force: true });
+      });
       writeSecretFile(out, key);
     } else {
       const copied = spawnSync("pbcopy", { input: key });
@@ -2080,11 +2203,11 @@ async function commandKeys(sub, rest, flags) {
       owner,
     );
     if (status !== 201) {
-      if (out) rmSync(out, { force: true });
       fail(
         `keys create failed (${status}): ${json.error ?? "unknown error"}; the key was not registered${out ? ` and ${out} was removed` : " (the clipboard holds an unused value)"}.`,
       );
     }
+    registered = true;
     console.log(
       out
         ? `key ${json.id} (${groups.join(", ")}) written to ${out} (mode 600).`
@@ -2100,7 +2223,7 @@ async function commandKeys(sub, rest, flags) {
       "GET",
       base,
       undefined,
-      ownerKey(),
+      ownerKeyBound(),
     );
     if (status !== 200)
       fail(`keys list failed (${status}): ${json.error ?? "unknown error"}`);
@@ -2123,7 +2246,7 @@ async function commandKeys(sub, rest, flags) {
       "DELETE",
       `${base}/${encodeURIComponent(rest[0])}`,
       undefined,
-      ownerKey(),
+      ownerKeyBound(),
     );
     if (status !== 200)
       fail(`keys revoke failed (${status}): ${json.error ?? "unknown error"}`);

@@ -114,6 +114,7 @@ interface CredentialsState {
   channels?: Record<string, string>;
   passwords?: Record<string, string>;
   namedPasswords?: Record<string, string>;
+  hosts?: Record<string, string>;
 }
 
 let server: Server;
@@ -2456,6 +2457,14 @@ describe("Recipe publishing", () => {
       requests[0].body.channel,
     );
     expect(manifest().artifacts).toHaveLength(1);
+    // Round 2: the channel token and the write token are saved with the host
+    // they were made for.
+    expect(credentials().hosts?.["channel:release-map"]).toBe(
+      new URL(apiUrl).host,
+    );
+    expect(credentials().hosts?.["token:testid123456"]).toBe(
+      new URL(apiUrl).host,
+    );
   });
 
   it("does not write Manifest state when publication fails", async () => {
@@ -3234,6 +3243,29 @@ describe("create visibility and org metadata", () => {
     });
     expect(requests[0].body.visibility).toBe("private");
     expect(manifest().artifacts[0].visibility).toBe("private");
+  });
+
+  it("update refuses a password version of a gated page before uploading", async () => {
+    const plain = writeRecipe("gated-plain", { local: true });
+    await run([
+      "create",
+      plain.recipePath,
+      "--visibility",
+      "org",
+      "--org",
+      "team",
+    ]);
+    expect(requests).toHaveLength(1);
+    const locked = writeRecipe("gated-locked", {
+      local: true,
+      encrypted: true,
+    });
+    const result = await run(["update", "testid123456", locked.recipePath], {
+      env: { OPEN_ARTIFACTS_PASSWORD_REPORT_PASSWORD: "correct horse" },
+      expectFailure: true,
+    });
+    expect(result.stderr).toContain("both an access-key gate");
+    expect(requests).toHaveLength(1);
   });
 
   it("refuses a key gate together with a password before uploading", async () => {
