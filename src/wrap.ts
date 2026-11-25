@@ -123,7 +123,7 @@ export function contentSecurityPolicy(options: {
     // choice a future route could forget. Font caching does not need it: fonts
     // load via the CDN allowlist and the origin above, not same-origin access.
     directives.unshift(
-      "sandbox allow-scripts allow-modals allow-forms allow-popups",
+      "sandbox allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox",
     );
   }
   return directives.join("; ");
@@ -1227,6 +1227,7 @@ ${body}
 <script nonce="${nonce}">${THEME_SCRIPT}</script>
 <script nonce="${nonce}">${FRAME_SHELL_SCRIPT}</script>
 <script nonce="${nonce}">${FRAME_BRIDGE_SCRIPT}</script>
+<script nonce="${nonce}">${FRAME_LINK_SCRIPT}</script>
 <script nonce="${nonce}">${FRAME_ANCHOR_SCRIPT}</script>
 <script nonce="${nonce}">${FRAME_TEXT_SCRIPT}</script>
 <script nonce="${nonce}">${FRAME_LIVE_PICKER_SCRIPT}</script>
@@ -2507,7 +2508,7 @@ export function hostShell(options: HostShellOptions): string {
 <div class="oa-toast-container" id="oa-toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
 ${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, artifactId, openCommentsCount(commentsList), canManage, visibility, liveEnabled, handoffEnabled)}
 <div class="oa-loading" id="oa-loading" aria-label="Loading artifact" role="status"><div class="oa-loading-spin"></div></div>
-<iframe id="oa-frame" src="${escapeHtml(frameSrc)}" sandbox="allow-scripts allow-modals allow-forms allow-popups" title="${escapeHtml(title)}" fetchpriority="high"></iframe>
+<iframe id="oa-frame" src="${escapeHtml(frameSrc)}" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" title="${escapeHtml(title)}" fetchpriority="high"></iframe>
 ${drawer}
 ${liveEnabled ? liveChromeHtml(liveWsUrl ?? "", artifactId, canManage) : ""}
 ${handoffEnabled ? handoffChromeHtml(artifactId, handoffList, Number(currentVersion ?? 1)) : ""}
@@ -3437,6 +3438,30 @@ const FRAME_TEXT_SCRIPT = `
 })();
 `;
 
+// Links inside the artifact. The frame is sandboxed without top-navigation, so
+// a plain <a href> to another site would load inside the frame (blocked by the
+// host's frame-src) and a link to another artifact would stack a second viewer
+// inside this one. Off-page clicks are handed to the host as oa:open instead;
+// the host decides where they go. In-page #anchors, modified clicks (new tab /
+// window), links with their own target, non-http(s) schemes, and clicks the
+// artifact already handled are left to the browser.
+const FRAME_LINK_SCRIPT = `
+(function(){
+  document.addEventListener("click",function(e){
+    if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
+    var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;
+    if(!a)return;
+    var target=(a.getAttribute("target")||"").toLowerCase();
+    if(target&&target!=="_self"&&target!=="_top"&&target!=="_parent")return;
+    if((a.getAttribute("href")||"").charAt(0)==="#")return;
+    var u;try{u=new URL(a.href)}catch(x){return}
+    if(u.protocol!=="http:"&&u.protocol!=="https:")return;
+    e.preventDefault();
+    if(window.parent!==window)window.parent.postMessage({type:"oa:open",href:u.href},"*");
+  });
+})();
+`;
+
 // Host side: the privileged endpoint. Guards every message by window identity,
 // switches over a fixed allowlist, and only ever sends the frame non-sensitive
 // data (theme + a public comment list; never delete tokens). anchor:new and
@@ -3487,6 +3512,13 @@ function hostBridgeScript(artifactId: string): string {
       if(typeof window.__oaOnAnchorOpen==="function")window.__oaOnAnchorOpen(msg);
     }else if(msg.type==="oa:orphans"){
       if(typeof window.__oaOnOrphans==="function")window.__oaOnOrphans(msg);
+    }else if(msg.type==="oa:open"&&typeof msg.href==="string"){
+      // Own artifact pages (/a/<id>, any ?v=) replace this tab; everything
+      // else opens in a new, unsandboxed tab. Only http(s) is ever followed.
+      var u;try{u=new URL(msg.href,location.href)}catch(x){return}
+      if(u.protocol!=="http:"&&u.protocol!=="https:")return;
+      if(u.origin===location.origin&&/^\\/a\\/[A-Za-z0-9]+$/.test(u.pathname)){location.assign(u.href);return}
+      window.open(u.href,"_blank","noopener,noreferrer");
     }
   });
 })();
@@ -4179,7 +4211,7 @@ ${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion,
     <div class="oa-error" id="oa-error" role="alert"></div>
   </form>
 </div>
-<iframe id="oa-frame" sandbox="allow-scripts allow-modals" title="${escapeHtml(title)}"></iframe>
+<iframe id="oa-frame" sandbox="allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox" title="${escapeHtml(title)}"></iframe>
 ${drawer}
 ${commentsDataScript(commentsList)}
 <script nonce="${nonce}">window.__oaViewedVersion=${Number(currentVersion ?? 1)};</script>
