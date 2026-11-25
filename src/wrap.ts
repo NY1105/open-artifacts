@@ -3394,6 +3394,33 @@ const FRAME_LINK_SCRIPT = `
 })();
 `;
 
+// Where an oa:open link from the frame goes. Shared by every page that hosts
+// a frame (viewer, password page, key page): own artifact pages (/a/<id>, any
+// ?v=) replace this tab; everything else opens in a new, unsandboxed tab.
+// Only http(s) is ever followed.
+const OPEN_FROM_FRAME = `
+function oaOpenFromFrame(href){
+  var u;try{u=new URL(href,location.href)}catch(x){return}
+  if(u.protocol!=="http:"&&u.protocol!=="https:")return;
+  if(u.origin===location.origin&&/^\\/a\\/[A-Za-z0-9]+$/.test(u.pathname)){location.assign(u.href);return}
+  window.open(u.href,"_blank","noopener,noreferrer");
+}`;
+
+// Key page: it has no full bridge, only link hand-off. Same window-identity
+// guard as the host bridge.
+const KEY_FRAME_LINKS_SCRIPT = `
+(function(){
+  var frame=document.getElementById("oa-frame");
+  if(!frame)return;
+  ${OPEN_FROM_FRAME}
+  window.addEventListener("message",function(e){
+    if(e.source!==frame.contentWindow)return;
+    var msg=e.data;
+    if(msg&&typeof msg==="object"&&msg.type==="oa:open"&&typeof msg.href==="string")oaOpenFromFrame(msg.href);
+  });
+})();
+`;
+
 // Host side: the privileged endpoint. Guards every message by window identity,
 // switches over a fixed allowlist, and only ever sends the frame non-sensitive
 // data (theme + a public comment list; never delete tokens). anchor:new and
@@ -3405,6 +3432,7 @@ function hostBridgeScript(artifactId: string): string {
   if(!frame)return;
   var ID=${jsonForInlineScript(artifactId)};
   window.__oaBridgeId=ID;
+  ${OPEN_FROM_FRAME}
   function post(msg){if(frame.contentWindow)frame.contentWindow.postMessage(msg,"*")}
   window.__oaToFrame=post;
   function theme(){return document.documentElement.getAttribute("data-theme")||"light"}
@@ -3445,12 +3473,7 @@ function hostBridgeScript(artifactId: string): string {
     }else if(msg.type==="oa:orphans"){
       if(typeof window.__oaOnOrphans==="function")window.__oaOnOrphans(msg);
     }else if(msg.type==="oa:open"&&typeof msg.href==="string"){
-      // Own artifact pages (/a/<id>, any ?v=) replace this tab; everything
-      // else opens in a new, unsandboxed tab. Only http(s) is ever followed.
-      var u;try{u=new URL(msg.href,location.href)}catch(x){return}
-      if(u.protocol!=="http:"&&u.protocol!=="https:")return;
-      if(u.origin===location.origin&&/^\\/a\\/[A-Za-z0-9]+$/.test(u.pathname)){location.assign(u.href);return}
-      window.open(u.href,"_blank","noopener,noreferrer");
+      oaOpenFromFrame(msg.href);
     }
   });
 })();
@@ -4447,6 +4470,7 @@ ${headerHtml("🔑", "Private page", brand, branded, brandUrl)}
 </div>
 <iframe id="oa-frame" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" title="Private page"></iframe>
 <script nonce="${nonce}">${keyScript}</script>
+<script nonce="${nonce}">${KEY_FRAME_LINKS_SCRIPT}</script>
 <script nonce="${nonce}">${THEME_SCRIPT}</script>
 <script nonce="${nonce}">${LAYOUT_SCRIPT}</script>
 <script nonce="${nonce}">${HEADER_SCRIPT}</script>
