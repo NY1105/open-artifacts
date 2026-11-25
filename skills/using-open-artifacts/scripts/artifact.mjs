@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
-import { homedir } from "node:os";
+import { homedir, constants as osConstants } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
@@ -2117,6 +2117,18 @@ const OWNER_KEY_FILE = () =>
 const OWNER_KEY_HOST_FILE = () =>
   join(homedir(), ".config/open-artifacts/owner-key-host");
 
+const TERMINATING_SIGNALS = [
+  "SIGHUP",
+  "SIGINT",
+  "SIGQUIT",
+  "SIGTERM",
+  "SIGUSR2",
+  "SIGALRM",
+  "SIGVTALRM",
+  "SIGPROF",
+  "SIGXCPU",
+];
+
 const newAccessKey = () => `oak_${randomBytes(32).toString("base64url")}`;
 
 function writeSecretFile(path, value) {
@@ -2219,9 +2231,15 @@ async function commandKeys(sub, rest, flags) {
       process.on("exit", () => {
         if (!registered) rmSync(out, { force: true });
       });
-      // Ctrl-C / kill do not fire "exit" by themselves; exiting does.
-      for (const signal of ["SIGINT", "SIGTERM"]) {
-        process.on(signal, () => process.exit(130));
+      // A signal that ends the process does not fire "exit" by itself;
+      // exiting does. These are all the catchable signals whose default is to
+      // end the process (closing the terminal = SIGHUP, Ctrl-C = SIGINT,
+      // Ctrl-\ = SIGQUIT, kill = SIGTERM, ...). Node ignores SIGPIPE/SIGXFSZ
+      // and keeps SIGUSR1 for the debugger; SIGKILL cannot be caught.
+      for (const signal of TERMINATING_SIGNALS) {
+        process.on(signal, () =>
+          process.exit(128 + osConstants.signals[signal]),
+        );
       }
       writeSecretFile(out, key);
     } else {
