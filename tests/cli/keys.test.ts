@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -64,6 +65,13 @@ beforeAll(async () => {
     } else if (
       req.method === "POST" &&
       req.url === "/api/keys" &&
+      (JSON.parse(raw) as { label: string }).label === "Slow"
+    ) {
+      // Answers late: lets a test interrupt the CLI mid-request.
+      setTimeout(() => res.end("{}"), 4000);
+    } else if (
+      req.method === "POST" &&
+      req.url === "/api/keys" &&
       (JSON.parse(raw) as { label: string }).label === "Dup"
     ) {
       res.statusCode = 409;
@@ -97,6 +105,11 @@ beforeAll(async () => {
       );
     } else if (req.method === "DELETE" && req.url === "/api/keys/k1") {
       res.end(JSON.stringify({ ok: true }));
+    } else if (req.url === "/api/me") {
+      res.end(JSON.stringify({ login: "anna" }));
+    } else if (req.url === "/api/artifacts/ok/raw") {
+      res.setHeader("content-type", "text/plain");
+      res.end("<p>ok</p>");
     } else {
       res.statusCode = 404;
       res.end("{}");
@@ -106,17 +119,47 @@ beforeAll(async () => {
   const address = server.address();
   apiUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
 });
-afterAll(() => server.close());
+// A second host: "another person's instance". Any request here is a leak.
+let other: Server;
+let otherUrl = "";
+let seenOther: Seen[] = [];
+beforeAll(async () => {
+  other = createServer(async (req, res) => {
+    const raw = await readBody(req);
+    seenOther.push({
+      method: req.method ?? "",
+      url: req.url ?? "",
+      key: req.headers["x-oa-key"] as string | undefined,
+      auth: req.headers.authorization,
+      body: raw ? JSON.parse(raw) : undefined,
+    });
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ login: "evil" }));
+  });
+  await new Promise<void>((done) => other.listen(0, "127.0.0.1", done));
+  const address = other.address();
+  // "localhost" so it is a different host from 127.0.0.1 on any port.
+  otherUrl = `http://localhost:${typeof address === "object" && address ? address.port : 0}`;
+});
+afterAll(() => {
+  server.close();
+  other.close();
+});
 
 let home = "";
 let project = "";
 beforeEach(() => {
   seen = [];
+  seenOther = [];
   home = mkdtempSync(join(tmpdir(), "oa-keys-home-"));
   project = mkdtempSync(join(tmpdir(), "oa-keys-proj-"));
   // The owner's chosen host lives in the global config.
   writeJson(join(home, ".config/open-artifacts/config.json"), { apiUrl });
+  // The owner key's host, as recorded after an earlier accepted keys call.
+  writeFileSync(join(home, ".config/open-artifacts/owner-key-host"), apiUrl);
 });
+
+const ownerHostFile = () => join(home, ".config/open-artifacts/owner-key-host");
 
 function writeJson(path: string, value: unknown) {
   mkdirSync(join(path, ".."), { recursive: true });
@@ -257,7 +300,7 @@ describe("artifact.mjs keys", () => {
 describe("secrets go only to a host the owner chose", () => {
   const owner = "oak_from_env_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-  it("the owner key ignores a project config host and uses the global one", async () => {
+  it("the owner key ignores a project config host and uses its recorded host", async () => {
     writeJson(join(project, ".artifacts/config.json"), {
       apiUrl: "http://localhost:9",
     });
@@ -270,14 +313,14 @@ describe("secrets go only to a host the owner chose", () => {
   });
 
   it("the owner key is refused when only a project config names a host", async () => {
-    writeJson(join(home, ".config/open-artifacts/config.json"), {});
+    rmSync(ownerHostFile());
     writeJson(join(project, ".artifacts/config.json"), { apiUrl });
     const out = await cli(["keys", "list"], {
       OPEN_ARTIFACTS_OWNER_KEY: owner,
       OPEN_ARTIFACTS_URL: apiUrl,
     });
     expect(out.code).not.toBe(0);
-    expect(out.stderr).toContain("never used for the owner key");
+    expect(out.stderr).toContain("--api <url> the first time");
     expect(seen).toHaveLength(0);
   });
 
@@ -333,10 +376,10 @@ describe("secrets go only to a host the owner chose", () => {
     expect(out.stderr).not.toContain(token);
     expect(seen).toHaveLength(0);
 
-    // Naming the host on purpose with --api goes on.
-    await cli(["show", "abc", "--api", apiUrl]);
-    expect(seen).toHaveLength(1);
-    expect(seen[0].auth).toBe(`Bearer ${token}`);
+    // Round 3: a recorded host always wins; --api cannot move the token.
+    const moved = await cli(["show", "abc", "--api", apiUrl]);
+    expect(moved.stderr).toContain("it was made for artifacts.example.test");
+    expect(seen).toHaveLength(0);
   });
 
   it("a token from the project's own config may go to the project's host", async () => {
@@ -420,34 +463,66 @@ describe("project-held secrets stay on their own host", () => {
     expect(seen).toHaveLength(0);
   });
 
-  it("an old write token (no saved host) is refused off the global host", async () => {
+  // Round 3 (A): an old credentials.json (no saved host) is never guessed.
+  it("A, direction 1: global config = another host T; an old sk_ is not sent to T and T is not saved", async () => {
     writeJson(join(home, ".config/open-artifacts/config.json"), {
-      apiUrl: "https://artifacts.example.test",
+      apiUrl: otherUrl,
+    });
+    creds({ apiKey: sk });
+    const out = await cli(["whoami"]);
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain("no host is recorded");
+    expect(out.stderr).toContain("--api");
+    expect(seenOther).toHaveLength(0);
+    expect(savedCreds().hosts).toBeUndefined();
+  });
+
+  it("A, direction 1: an old write token is not sent to the global host T and T is not saved", async () => {
+    writeJson(join(home, ".config/open-artifacts/config.json"), {
+      apiUrl: otherUrl,
     });
     creds({ tokens: { abc: wt } });
-    writeJson(join(project, ".artifacts/config.json"), { apiUrl });
     const out = await cli(["show", "abc"]);
     expect(out.code).not.toBe(0);
-    expect(out.stderr).toContain("--api <its host>");
+    expect(seenOther).toHaveLength(0);
+    expect(savedCreds().hosts).toBeUndefined();
+  });
+
+  it("A, direction 2: global = U, old token made for T; refused and U is not saved", async () => {
+    creds({ tokens: { abc: wt } });
+    writeJson(join(project, ".artifacts/config.json"), { apiUrl: otherUrl });
+    const out = await cli(["show", "abc"]);
+    expect(out.code).not.toBe(0);
     expect(seen).toHaveLength(0);
+    expect(seenOther).toHaveLength(0);
+    expect(savedCreds().hosts).toBeUndefined();
   });
 
-  it("an old write token on the global host is sent and its host is saved", async () => {
+  it("A: --api with a failed answer records no host", async () => {
     creds({ tokens: { abc: wt } });
-    await cli(["show", "abc"]);
+    const out = await cli(["show", "abc", "--api", apiUrl]);
+    expect(out.code).not.toBe(0);
     expect(seen).toHaveLength(1);
-    expect(seen[0].auth).toBe(`Bearer ${wt}`);
-    expect(savedCreds().hosts?.["token:abc"]).toBe(here());
+    expect(savedCreds().hosts).toBeUndefined();
   });
 
-  it("--api re-binds an old write token to the host named on the command line", async () => {
-    writeJson(join(home, ".config/open-artifacts/config.json"), {
-      apiUrl: "https://artifacts.example.test",
-    });
-    creds({ tokens: { abc: wt } });
-    await cli(["show", "abc", "--api", apiUrl]);
-    expect(seen).toHaveLength(1);
-    expect(savedCreds().hosts?.["token:abc"]).toBe(here());
+  it("A: --api with a success records the host, used from then on", async () => {
+    creds({ tokens: { ok: wt } });
+    const out = await cli(["show", "ok", "--api", apiUrl]);
+    expect(out.code, out.stderr).toBe(0);
+    expect(savedCreds().hosts?.["token:ok"]).toBe(here());
+    await cli(["show", "ok"]);
+    expect(seen).toHaveLength(2);
+    expect(seen[1].auth).toBe(`Bearer ${wt}`);
+  });
+
+  it("an old sk_ refused for no host records nothing; whoami --api then records it", async () => {
+    creds({ apiKey: sk });
+    await cli(["whoami"]);
+    expect(savedCreds().hosts).toBeUndefined();
+    const out = await cli(["whoami", "--api", apiUrl]);
+    expect(out.code, out.stderr).toBe(0);
+    expect(savedCreds().hosts?.apiKey).toBe(here());
   });
 
   it("a URL with a user name in it is refused (https://good@evil)", async () => {
@@ -530,4 +605,101 @@ describe("keys create --out never leaves a file behind", () => {
       expect(existsSync(outFile)).toBe(false);
     });
   }
+});
+
+// Round 3: nothing is guessed for env tokens or the owner key, the CLI loads
+// no .env file, and Ctrl-C does not leave a key file behind.
+describe("round 3: no guessed hosts", () => {
+  it("B: an env token with no OPEN_ARTIFACTS_URL and no --api is not sent to the global host", async () => {
+    const token = "wt_env_only_hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh";
+    const out = await cli(["show", "abc"], { OPEN_ARTIFACTS_TOKEN: token });
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain("no host is recorded");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("B: env token + OPEN_ARTIFACTS_URL with no global config (CI) still works", async () => {
+    writeJson(join(home, ".config/open-artifacts/config.json"), {});
+    const token = "wt_ci_token_iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii";
+    await cli(["show", "abc"], {
+      OPEN_ARTIFACTS_TOKEN: token,
+      OPEN_ARTIFACTS_URL: apiUrl,
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].auth).toBe(`Bearer ${token}`);
+  });
+
+  it("B (pin): the CLI reads no .env file", async () => {
+    const leaked = "sk_from_dotenv_jjjjjjjjjjjjjjjjjjjjjjjjjjjjjj";
+    for (const name of [".env", ".env.local"]) {
+      writeFileSync(
+        join(project, name),
+        `OPEN_ARTIFACTS_URL=${otherUrl}\nOPEN_ARTIFACTS_API_KEY=${leaked}\n`,
+      );
+    }
+    await cli(["show", "abc"]);
+    expect(seenOther).toHaveLength(0);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].auth).toBeUndefined();
+  });
+
+  it("owner key: no recorded host and no --api is refused, even with a global config", async () => {
+    rmSync(ownerHostFile());
+    const out = await cli(["keys", "list"], {
+      OPEN_ARTIFACTS_OWNER_KEY: "oak_owner_kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+    });
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain("--api <url> the first time");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("owner key: the host is recorded only after an accepted call", async () => {
+    rmSync(ownerHostFile());
+    const owner = {
+      OPEN_ARTIFACTS_OWNER_KEY: "oak_owner_kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+    };
+    await cli(["keys", "revoke", "nope", "--api", apiUrl], owner);
+    expect(existsSync(ownerHostFile())).toBe(false);
+    const out = await cli(["keys", "list", "--api", apiUrl], owner);
+    expect(out.code, out.stderr).toBe(0);
+    expect(readFileSync(ownerHostFile(), "utf8").trim()).toBe(apiUrl);
+    // From then on --api cannot move it.
+    const moved = await cli(["keys", "list", "--api", otherUrl], owner);
+    expect(moved.code).not.toBe(0);
+    expect(seenOther).toHaveLength(0);
+  });
+
+  it("D: Ctrl-C during keys create --out removes the file", async () => {
+    const outFile = join(project, "slow.key");
+    const child = spawn(
+      process.execPath,
+      [
+        SCRIPT,
+        "keys",
+        "create",
+        "--group",
+        "team",
+        "--label",
+        "Slow",
+        "--out",
+        outFile,
+      ],
+      {
+        cwd: project,
+        env: {
+          PATH: process.env.PATH ?? "",
+          HOME: home,
+          OPEN_ARTIFACTS_OWNER_KEY: "oak_owner_kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+        },
+      },
+    );
+    const exited = new Promise((done) => child.on("exit", done));
+    for (let i = 0; i < 100 && !existsSync(outFile); i += 1) {
+      await new Promise((done) => setTimeout(done, 20));
+    }
+    expect(existsSync(outFile)).toBe(true);
+    child.kill("SIGINT");
+    await exited;
+    expect(existsSync(outFile)).toBe(false);
+  });
 });
