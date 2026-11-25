@@ -5,6 +5,8 @@ import {
   artifactUrl,
   authorizeWrite,
   bodyCapFor,
+  GATE_AND_PASSWORD_ERROR,
+  gatedWithPassword,
   parseVersionParam,
   resolveMaxContentBytes,
   storeFrom,
@@ -198,6 +200,11 @@ liveApi.put("/artifacts/:id/live", async (c) => {
 
   const parsed = validateUpdate(body, maxContentBytes);
   if (!parsed.ok) return c.json({ error: parsed.error }, parsed.status);
+  if (
+    gatedWithPassword(auth.record.visibility, parsed.value.encrypted !== null)
+  ) {
+    return c.json({ error: GATE_AND_PASSWORD_ERROR }, 400);
+  }
 
   const { baseVersion, force } = parsed.value;
   if (

@@ -181,6 +181,16 @@ the server refuse that pair.
 The `keys` commands send the owner key only to `--api <url>` or the `apiUrl`
 in `~/.config/open-artifacts/config.json`, never to a host named by a
 project's `.artifacts/config.json` or `OPEN_ARTIFACTS_URL`. Every CLI request
-uses https (plain http only for localhost) and never follows a redirect. A
-token from the global config or the environment is not sent to a host that
-only a project config names; the CLI stops and names both hosts.
+uses https (plain http only for localhost), never follows a redirect, and
+refuses a URL with a user name in it.
+
+Every secret the CLI sends is bound to one host, and is never sent to another:
+- `--token`, `OPEN_ARTIFACTS_API_KEY` / `_TOKEN` and the global `createToken`:
+  the host from `--api`, else the global config (`OPEN_ARTIFACTS_URL` must name
+  the same host unless `--api` is given).
+- A project `createToken`: the `apiUrl` in the same config file.
+- The `sk_` login key, per-page write tokens and channel tokens in
+  `.artifacts/credentials.json`: the host saved next to them when they were
+  made (`hosts` in that file). A file from before hosts were saved is taken to
+  belong to the global config's host; to bind an old secret to another host,
+  pass `--api <its host>` once.

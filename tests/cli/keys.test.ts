@@ -384,3 +384,150 @@ describe("keys create hand-over", () => {
     expect(existsSync(outFile)).toBe(false);
   });
 });
+
+// Round 2: every secret is bound to the host it was made for.
+describe("project-held secrets stay on their own host", () => {
+  const sk = `sk_${"a".repeat(40)}`;
+  const wt = `wt_${"b".repeat(43)}`;
+  const creds = (value: unknown) =>
+    writeJson(join(project, ".artifacts/credentials.json"), value);
+  const savedCreds = () =>
+    JSON.parse(
+      readFileSync(join(project, ".artifacts/credentials.json"), "utf8"),
+    ) as { hosts?: Record<string, string> };
+  const here = () => new URL(apiUrl).host;
+
+  it("a login key saved for another host is not sent", async () => {
+    creds({ apiKey: sk, hosts: { apiKey: "artifacts.example.test" } });
+    writeJson(join(project, ".artifacts/config.json"), { apiUrl });
+    const out = await cli(["show", "abc"]);
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain("not sending your login key");
+    expect(out.stderr).toContain("artifacts.example.test");
+    expect(out.stderr).not.toContain(sk);
+    expect(seen).toHaveLength(0);
+  });
+
+  it("a write token saved for another host is not sent", async () => {
+    creds({
+      tokens: { abc: wt },
+      hosts: { "token:abc": "artifacts.example.test" },
+    });
+    writeJson(join(project, ".artifacts/config.json"), { apiUrl });
+    const out = await cli(["show", "abc"]);
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain("not sending your write token for abc");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("an old write token (no saved host) is refused off the global host", async () => {
+    writeJson(join(home, ".config/open-artifacts/config.json"), {
+      apiUrl: "https://artifacts.example.test",
+    });
+    creds({ tokens: { abc: wt } });
+    writeJson(join(project, ".artifacts/config.json"), { apiUrl });
+    const out = await cli(["show", "abc"]);
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain("--api <its host>");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("an old write token on the global host is sent and its host is saved", async () => {
+    creds({ tokens: { abc: wt } });
+    await cli(["show", "abc"]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].auth).toBe(`Bearer ${wt}`);
+    expect(savedCreds().hosts?.["token:abc"]).toBe(here());
+  });
+
+  it("--api re-binds an old write token to the host named on the command line", async () => {
+    writeJson(join(home, ".config/open-artifacts/config.json"), {
+      apiUrl: "https://artifacts.example.test",
+    });
+    creds({ tokens: { abc: wt } });
+    await cli(["show", "abc", "--api", apiUrl]);
+    expect(seen).toHaveLength(1);
+    expect(savedCreds().hosts?.["token:abc"]).toBe(here());
+  });
+
+  it("a URL with a user name in it is refused (https://good@evil)", async () => {
+    creds({ apiKey: sk, hosts: { apiKey: "good.example.test" } });
+    writeJson(join(project, ".artifacts/config.json"), {
+      apiUrl: "https://good.example.test@evil.example.test",
+    });
+    const out = await cli(["show", "abc"]);
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toMatch(/user name or password|not sending/);
+    expect(out.stderr).not.toContain(sk);
+  });
+
+  it("a trailing dot is a different host: the login key is not sent", async () => {
+    creds({ apiKey: sk, hosts: { apiKey: "good.example.test" } });
+    writeJson(join(project, ".artifacts/config.json"), {
+      apiUrl: "https://good.example.test.",
+    });
+    const out = await cli(["show", "abc"]);
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain(
+      "not sending your login key to good.example.test.",
+    );
+  });
+});
+
+describe("OPEN_ARTIFACTS_URL must match the global config host", () => {
+  const token = "wt_env_token_ffffffffffffffffffffffffffffffff";
+
+  it("refuses an env host that differs from the global config host", async () => {
+    const out = await cli(["show", "abc"], {
+      OPEN_ARTIFACTS_URL: "https://artifacts.example.test",
+      OPEN_ARTIFACTS_TOKEN: token,
+    });
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain(
+      "OPEN_ARTIFACTS_URL names artifacts.example.test",
+    );
+    expect(out.stderr).not.toContain(token);
+    expect(seen).toHaveLength(0);
+  });
+
+  it("--api on the command line chooses the host", async () => {
+    await cli(["show", "abc", "--api", apiUrl], {
+      OPEN_ARTIFACTS_URL: "https://artifacts.example.test",
+      OPEN_ARTIFACTS_TOKEN: token,
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].auth).toBe(`Bearer ${token}`);
+  });
+});
+
+describe("keys create --out never leaves a file behind", () => {
+  const owner = {
+    OPEN_ARTIFACTS_OWNER_KEY: "oak_owner_ggggggggggggggggggggggggggggggg",
+  };
+  for (const [name, api] of [
+    ["an http host", "http://example.invalid"],
+    ["a redirect", "REDIRECT"],
+    ["a network error", "http://127.0.0.1:9"],
+  ] as const) {
+    it(`on ${name}`, async () => {
+      const outFile = join(project, "k.key");
+      const out = await cli(
+        [
+          "keys",
+          "create",
+          "--group",
+          "team",
+          "--label",
+          "Anna",
+          "--out",
+          outFile,
+          "--api",
+          api === "REDIRECT" ? `${apiUrl}/redirect` : api,
+        ],
+        owner,
+      );
+      expect(out.code).not.toBe(0);
+      expect(existsSync(outFile)).toBe(false);
+    });
+  }
+});

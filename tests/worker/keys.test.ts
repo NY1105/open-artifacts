@@ -496,3 +496,40 @@ describe("keyed answers are never cached", () => {
     ).toBe(200);
   });
 });
+
+// Round 2: the in-place replace route refuses the pair too, and the key
+// middleware leaves WebSocket upgrades (101) alone.
+describe("PUT /live and WebSocket upgrades on gated pages", () => {
+  it("PUT /api/artifacts/:id/live refuses a password version of a gated page", async () => {
+    const page = await publish({ visibility: "org", orgId: "team" });
+    const res = await call(`/api/artifacts/${page.json.id}/live`, {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${page.json.writeToken}`,
+      },
+      body: JSON.stringify({
+        content: "AAAA",
+        encrypted: {
+          salt: "AAAAAAAAAAAAAAAAAAAAAA==",
+          iv: "AAAAAAAAAAAAAAAA",
+          iterations: 600000,
+        },
+      }),
+    });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("both an access-key gate");
+  });
+
+  it("a WebSocket upgrade that carries a key still upgrades (101)", async () => {
+    const res = await call(
+      `/api/artifacts/${teamPage}/live`,
+      { headers: { Upgrade: "websocket" } },
+      TEAM,
+    );
+    expect(res.status).toBe(101);
+    expect(res.webSocket).toBeTruthy();
+    res.webSocket?.accept();
+    res.webSocket?.close();
+  });
+});
