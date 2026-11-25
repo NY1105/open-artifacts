@@ -4426,7 +4426,7 @@ export function directoryPage(options: DirectoryPageOptions): string {
 <meta name="robots" content="noindex, nofollow">
 <title>Directory · ${escapeHtml(brand.name)}</title>
 <link rel="icon" href="${faviconDataUri("📚")}">
-<style>${RESET_CSS}${UNLOCK_CSS}${ACCOUNT_CSS}${DIRECTORY_CSS}</style>
+<style>${RESET_CSS}${UNLOCK_CSS}${ACCOUNT_CSS}${KEY_CHIP_CSS}${DIRECTORY_CSS}</style>
 </head>
 <body>
 ${headerHtml("📚", "Directory", brand, branded, brandUrl)}
