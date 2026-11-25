@@ -154,3 +154,43 @@ describe("/api/directory", () => {
     }
   });
 });
+
+// Keep last: it adds 1000 rows straight into D1.
+describe("a directory longer than the cap", () => {
+  it("says the list was cut instead of hiding it", async () => {
+    const before = (await (await call("/api/directory", OWNER)).json()) as {
+      cut: boolean;
+    };
+    expect(before.cut).toBe(false);
+
+    const db = (keyEnv as unknown as { DB: D1Database }).DB;
+    const source = ids[Object.keys(ids)[0]];
+    const cols = (
+      await db.prepare("SELECT name FROM pragma_table_info('artifacts')").all<{
+        name: string;
+      }>()
+    ).results.map((r) => r.name);
+    const pick = cols
+      .map((c) => (c === "id" ? "?" : c === "channel_hash" ? "NULL" : c))
+      .join(",");
+    const insert = db.prepare(
+      `INSERT INTO artifacts (${cols.join(",")}) SELECT ${pick} FROM artifacts WHERE id = ?`,
+    );
+    await db.batch(
+      Array.from({ length: 1000 }, (_, i) =>
+        insert.bind(`cap${String(i).padStart(8, "0")}`, source),
+      ),
+    );
+
+    const after = (await (await call("/api/directory", OWNER)).json()) as {
+      artifacts: Row[];
+      cut: boolean;
+      cap: number;
+    };
+    expect(after.cut).toBe(true);
+    expect(after.cap).toBe(1000);
+    expect(after.artifacts).toHaveLength(1000);
+    const html = await (await call("/directory")).text();
+    expect(html).toContain("list cut at");
+  });
+});

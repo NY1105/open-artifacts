@@ -4388,7 +4388,7 @@ const DIRECTORY_SCRIPT = `
   var form=$("oa-key-form"),input=$("oa-key"),button=$("oa-submit"),error=$("oa-error");
   var locked=$("oa-dir-locked"),list=$("oa-dir-list"),rows=$("oa-dir-rows"),count=$("oa-dir-count"),empty=$("oa-dir-empty");
   var q=$("oa-dir-q"),group=$("oa-dir-group"),lock=$("oa-dir-lock");
-  var data=[];
+  var data=[],cut=0;
   var MESSAGES={denied:"That key is not valid.",limited:"Too many wrong keys. Wait a minute, then try again.",error:"Could not reach the server. Try again."};
   function span(cls,text){var el=document.createElement("span");el.className=cls;el.textContent=text;return el}
   function ago(iso){
@@ -4430,14 +4430,16 @@ const DIRECTORY_SCRIPT = `
       link.appendChild(fav);link.appendChild(span("oa-dir-title",a.title));link.appendChild(meta);link.appendChild(span("oa-dir-desc",a.description));
       li.appendChild(link);rows.appendChild(li);
     });
-    count.textContent=shown+" of "+data.length+" pages \\u00b7 newest first";
+    count.textContent=shown+" of "+data.length+" pages \\u00b7 newest first"+(cut?" \\u00b7 list cut at "+cut+": older pages are not shown":"");
     empty.hidden=shown>0;
   }
   async function load(key){
     var res=await fetch("/api/directory",{headers:{"x-oa-key":key},cache:"no-store"});
     if(res.status===429)return "limited";
     if(!res.ok)return "denied";
-    data=(await res.json()).artifacts||[];
+    var body=await res.json();
+    data=body.artifacts||[];
+    cut=body.cut?body.cap:0;
     locked.hidden=true;list.hidden=false;
     fillGroups();render();q.focus();
     return "ok";

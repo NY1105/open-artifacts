@@ -47,7 +47,7 @@ export interface ArtifactStore {
   ): Promise<ArtifactRecord>;
   get(id: string): Promise<ArtifactRecord | null>;
   // Directory listing (src/keys.ts /api/directory), newest first.
-  listArtifacts(): Promise<ArtifactRecord[]>;
+  listArtifacts(limit: number): Promise<ArtifactRecord[]>;
   findByChannel(channelHash: string): Promise<ArtifactRecord | null>;
   listVersions(id: string): Promise<VersionMeta[]>;
   getContent(id: string, version: number): Promise<StoredContent | null>;
@@ -574,14 +574,11 @@ export class D1R2Store implements ArtifactStore {
     return row ? toRecord(row) : null;
   }
 
-  async listArtifacts(): Promise<ArtifactRecord[]> {
+  async listArtifacts(limit: number): Promise<ArtifactRecord[]> {
     await ensureSchema(this.db);
-    // ponytail: one query, capped at 1000 rows; add paging when an instance
-    // outgrows that.
     const { results } = await this.db
-      .prepare(
-        "SELECT * FROM artifacts ORDER BY updated_at DESC, id LIMIT 1000",
-      )
+      .prepare("SELECT * FROM artifacts ORDER BY updated_at DESC, id LIMIT ?")
+      .bind(limit)
       .all<ArtifactRow>();
     return results.map(toRecord);
   }
