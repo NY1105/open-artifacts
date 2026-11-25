@@ -39,6 +39,8 @@ describe("links inside an artifact", () => {
       await exports.default.fetch(`${BASE}/a/${id}/frame`)
     ).text();
     expect(html).toContain('type:"oa:open"');
+    // #anchors stay in the frame's own document (srcdoc frames included).
+    expect(html).toContain("location.hash=raw.slice(1)");
   });
 
   it("the host opens own artifact links in the same tab and others in a new tab", async () => {
