@@ -183,6 +183,16 @@ export function parseVersionParam(
 
 export const api = new Hono<AppContext>();
 
+// A key-gated page (visibility org or private) that also has a password can
+// never open in a browser: the key page cannot decrypt and the password page
+// is never served without a key. Refuse the pair everywhere it can be made:
+// create, channel publish, new version (PUT) and visibility change (PATCH).
+// ponytail: refuse, not support; supporting both is option B (key wrapping).
+const GATE_AND_PASSWORD_ERROR =
+  "a page cannot have both an access-key gate (visibility org or private) and a password; a browser could never open it. Publish it public with a password, or gated without one.";
+const gatedWithPassword = (visibility: string, encrypted: boolean) =>
+  visibility !== "public" && encrypted;
+
 // Publish a create payload as a new version of the channel's artifact. A
 // channel publish carries no baseVersion, so losing the compare-and-swap only
 // means another publish landed first — retry on a fresh snapshot instead of
@@ -194,6 +204,9 @@ async function publishToChannel(
   input: CreateInput,
   channel: string,
 ): Promise<Response> {
+  if (gatedWithPassword(record.visibility, input.encrypted !== null)) {
+    return c.json({ error: GATE_AND_PASSWORD_ERROR }, 400);
+  }
   let snapshot: ArtifactRecord | null = record;
   let currentVersion = record.currentVersion;
   for (let attempt = 0; attempt < 3 && snapshot !== null; attempt += 1) {
@@ -250,6 +263,9 @@ api.post("/artifacts", async (c) => {
 
   const parsed = validateCreate(body, maxContentBytes);
   if (!parsed.ok) return c.json({ error: parsed.error }, parsed.status);
+  if (gatedWithPassword(grant.visibility, parsed.value.encrypted !== null)) {
+    return c.json({ error: GATE_AND_PASSWORD_ERROR }, 400);
+  }
 
   const store = storeFrom(c);
 
@@ -335,6 +351,11 @@ api.put("/artifacts/:id", async (c) => {
 
   const parsed = validateUpdate(body, maxContentBytes);
   if (!parsed.ok) return c.json({ error: parsed.error }, parsed.status);
+  if (
+    gatedWithPassword(auth.record.visibility, parsed.value.encrypted !== null)
+  ) {
+    return c.json({ error: GATE_AND_PASSWORD_ERROR }, 400);
+  }
 
   const { baseVersion, force } = parsed.value;
   if (
@@ -680,6 +701,10 @@ api.patch("/artifacts/:id", async (c) => {
   const nextOrg = orgId === undefined ? record.orgId : orgId;
   if (v === "org" && nextOrg === null) {
     return c.json({ error: 'visibility "org" needs orgId' }, 400);
+  }
+
+  if (gatedWithPassword(v, record.encrypted)) {
+    return c.json({ error: GATE_AND_PASSWORD_ERROR }, 400);
   }
 
   await store.updateVisibility(id, v, orgId);

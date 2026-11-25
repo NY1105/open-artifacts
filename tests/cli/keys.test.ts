@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   statSync,
@@ -51,7 +53,22 @@ beforeAll(async () => {
       body: raw ? JSON.parse(raw) : undefined,
     });
     res.setHeader("content-type", "application/json");
-    if (req.method === "POST" && req.url === "/api/keys") {
+    if (req.url?.startsWith("/redirect/")) {
+      // A host that answers with a redirect to another place.
+      res.statusCode = 307;
+      res.setHeader(
+        "location",
+        `${apiUrl}${req.url.slice("/redirect".length)}`,
+      );
+      res.end();
+    } else if (
+      req.method === "POST" &&
+      req.url === "/api/keys" &&
+      (JSON.parse(raw) as { label: string }).label === "Dup"
+    ) {
+      res.statusCode = 409;
+      res.end(JSON.stringify({ error: "that key is already registered" }));
+    } else if (req.method === "POST" && req.url === "/api/keys") {
       res.statusCode = 201;
       res.end(
         JSON.stringify({
@@ -97,7 +114,14 @@ beforeEach(() => {
   seen = [];
   home = mkdtempSync(join(tmpdir(), "oa-keys-home-"));
   project = mkdtempSync(join(tmpdir(), "oa-keys-proj-"));
+  // The owner's chosen host lives in the global config.
+  writeJson(join(home, ".config/open-artifacts/config.json"), { apiUrl });
 });
+
+function writeJson(path: string, value: unknown) {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, JSON.stringify(value));
+}
 
 async function cli(args: string[], env: Record<string, string> = {}) {
   try {
@@ -106,7 +130,6 @@ async function cli(args: string[], env: Record<string, string> = {}) {
       env: {
         PATH: process.env.PATH ?? "",
         HOME: home,
-        OPEN_ARTIFACTS_URL: apiUrl,
         ...env,
       },
     });
@@ -226,5 +249,138 @@ describe("artifact.mjs keys", () => {
     const out = await cli(["keys", "revoke", "k1"]);
     expect(out.code, out.stderr).toBe(0);
     expect(seen[0]).toMatchObject({ method: "DELETE", url: "/api/keys/k1" });
+  });
+});
+
+// Finding 1: a secret goes only to a host the owner chose, over https, and
+// never follows a redirect.
+describe("secrets go only to a host the owner chose", () => {
+  const owner = "oak_from_env_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+  it("the owner key ignores a project config host and uses the global one", async () => {
+    writeJson(join(project, ".artifacts/config.json"), {
+      apiUrl: "http://localhost:9",
+    });
+    const out = await cli(["keys", "list"], {
+      OPEN_ARTIFACTS_OWNER_KEY: owner,
+    });
+    expect(out.code, out.stderr).toBe(0);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].key).toBe(owner);
+  });
+
+  it("the owner key is refused when only a project config names a host", async () => {
+    writeJson(join(home, ".config/open-artifacts/config.json"), {});
+    writeJson(join(project, ".artifacts/config.json"), { apiUrl });
+    const out = await cli(["keys", "list"], {
+      OPEN_ARTIFACTS_OWNER_KEY: owner,
+      OPEN_ARTIFACTS_URL: apiUrl,
+    });
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain("never used for the owner key");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("refuses plain http to a non-local host", async () => {
+    const out = await cli(["keys", "list", "--api", "http://example.invalid"], {
+      OPEN_ARTIFACTS_OWNER_KEY: owner,
+    });
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain("use https");
+    expect(out.stderr).not.toContain(owner);
+  });
+
+  it("does not follow a redirect with the owner key", async () => {
+    const out = await cli(["keys", "list", "--api", `${apiUrl}/redirect`], {
+      OPEN_ARTIFACTS_OWNER_KEY: owner,
+    });
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain("redirect");
+    expect(seen).toHaveLength(1);
+    expect(seen[0].url).toBe("/redirect/api/keys");
+  });
+
+  it("does not follow a redirect with the create token", async () => {
+    const token = "wt_create_token_cccccccccccccccccccccccccccc";
+    const out = await cli(["show", "abc", "--api", `${apiUrl}/redirect`], {
+      OPEN_ARTIFACTS_TOKEN: token,
+    });
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain("redirect");
+    expect(seen).toHaveLength(1);
+  });
+
+  it("refuses plain http to a non-local host with the create token", async () => {
+    const out = await cli(["show", "abc", "--api", "http://example.invalid"], {
+      OPEN_ARTIFACTS_TOKEN: "wt_x",
+    });
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain("use https");
+  });
+
+  it("the global create token is not sent to a host only the project config names", async () => {
+    const token = "wt_global_token_dddddddddddddddddddddddddddd";
+    writeJson(join(home, ".config/open-artifacts/config.json"), {
+      apiUrl: "https://artifacts.example.test",
+      createToken: token,
+    });
+    writeJson(join(project, ".artifacts/config.json"), { apiUrl });
+    const out = await cli(["show", "abc"]);
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain(new URL(apiUrl).host);
+    expect(out.stderr).toContain("artifacts.example.test");
+    expect(out.stderr).toContain("--api");
+    expect(out.stderr).not.toContain(token);
+    expect(seen).toHaveLength(0);
+
+    // Naming the host on purpose with --api goes on.
+    await cli(["show", "abc", "--api", apiUrl]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].auth).toBe(`Bearer ${token}`);
+  });
+
+  it("a token from the project's own config may go to the project's host", async () => {
+    const token = "wt_project_token_eeeeeeeeeeeeeeeeeeeeeeeeeee";
+    writeJson(join(home, ".config/open-artifacts/config.json"), {
+      apiUrl: "https://artifacts.example.test",
+    });
+    writeJson(join(project, ".artifacts/config.json"), {
+      apiUrl,
+      createToken: token,
+    });
+    await cli(["show", "abc"]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].auth).toBe(`Bearer ${token}`);
+  });
+});
+
+// Finding 5: a failed hand-over never leaves a working key nobody holds.
+describe("keys create hand-over", () => {
+  it("a failed clipboard copy registers nothing", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "oa-bin-"));
+    writeFileSync(join(bin, "pbcopy"), "#!/bin/sh\nexit 1\n");
+    chmodSync(join(bin, "pbcopy"), 0o755);
+    const out = await cli(
+      ["keys", "create", "--group", "team", "--label", "Anna"],
+      {
+        OPEN_ARTIFACTS_OWNER_KEY: "oak_owner_fffffffffffffffffffffffffffffff",
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+      },
+    );
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain("nothing was registered");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("a refused registration removes the --out file", async () => {
+    const outFile = join(project, "dup.key");
+    const out = await cli(
+      ["keys", "create", "--group", "team", "--label", "Dup", "--out", outFile],
+      { OPEN_ARTIFACTS_OWNER_KEY: "oak_owner_fffffffffffffffffffffffffffffff" },
+    );
+    expect(out.code).not.toBe(0);
+    expect(out.stderr).toContain("was removed");
+    expect(seen).toHaveLength(1);
+    expect(existsSync(outFile)).toBe(false);
   });
 });

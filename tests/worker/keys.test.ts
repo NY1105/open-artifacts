@@ -405,3 +405,94 @@ describe("abuse and leaks", () => {
     expect(seen.length).toBeGreaterThan(probes.length * 3);
   });
 });
+
+// A gated page with a password could never open in a browser, so every path
+// that could make one refuses it.
+describe("a key gate and a password are never combined", () => {
+  const encrypted = {
+    content: "AAAA",
+    encrypted: {
+      salt: "AAAAAAAAAAAAAAAAAAAAAA==",
+      iv: "AAAAAAAAAAAAAAAA",
+      iterations: 600000,
+    },
+  };
+  const json = (method: string, body: unknown, token?: string) => ({
+    method,
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+
+  it("create refuses org or private with a password; public with a password is fine", async () => {
+    for (const gate of [
+      { visibility: "org", orgId: "team" },
+      { visibility: "private" },
+    ]) {
+      const res = await publish({ ...encrypted, ...gate });
+      expect(res.status).toBe(400);
+      expect(res.json.error).toContain("both an access-key gate");
+    }
+    expect((await publish(encrypted)).status).toBe(201);
+  });
+
+  it("a new password version of a gated page is refused", async () => {
+    const page = await publish({ visibility: "org", orgId: "team" });
+    const res = await call(
+      `/api/artifacts/${page.json.id}`,
+      json("PUT", encrypted, page.json.writeToken),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("both an access-key gate");
+  });
+
+  it("gating a password page is refused", async () => {
+    const page = await publish(encrypted);
+    const res = await call(
+      `/api/artifacts/${page.json.id}`,
+      json("PATCH", { visibility: "org", orgId: "team" }),
+      OWNER,
+    );
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("both an access-key gate");
+  });
+
+  it("a channel publish with a password onto a gated page is refused", async () => {
+    const channel = `ch_gate${Date.now()}`;
+    const first = await publish({ visibility: "org", orgId: "team", channel });
+    expect(first.status).toBe(201);
+    const again = await publish({ ...encrypted, channel });
+    expect(again.status).toBe(400);
+    expect(again.json.error).toContain("both an access-key gate");
+  });
+});
+
+// Gated content never sits in a shared cache: every answer to a request with
+// a key is "private, no-store", on every read route.
+describe("keyed answers are never cached", () => {
+  it("every route that can serve a gated page answers private, no-store", async () => {
+    const routes = [
+      `/a/${teamPage}`,
+      `/a/${teamPage}/frame`,
+      `/api/artifacts/${teamPage}`,
+      `/api/artifacts/${teamPage}/raw`,
+      `/api/artifacts/${teamPage}/comments`,
+      `/og/${teamPage}`,
+      "/api/key",
+    ];
+    for (const path of routes) {
+      for (const key of [TEAM, OWNER, WRONG]) {
+        const res = await call(path, {}, key);
+        expect(res.headers.get("cache-control"), `${path} ${res.status}`).toBe(
+          "private, no-store",
+        );
+      }
+    }
+    // A served gated body really is among them.
+    expect(
+      (await call(`/api/artifacts/${teamPage}/raw`, {}, TEAM)).status,
+    ).toBe(200);
+  });
+});

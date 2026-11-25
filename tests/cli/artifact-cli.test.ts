@@ -3236,6 +3236,24 @@ describe("create visibility and org metadata", () => {
     expect(manifest().artifacts[0].visibility).toBe("private");
   });
 
+  it("refuses a key gate together with a password before uploading", async () => {
+    for (const visibility of ["org", "private"]) {
+      const { recipePath } = writeRecipe(`gated-${visibility}`, {
+        local: true,
+        encrypted: true,
+      });
+      const result = await run(
+        ["create", recipePath, "--visibility", visibility, "--org", "team"],
+        {
+          env: { OPEN_ARTIFACTS_PASSWORD_REPORT_PASSWORD: "correct horse" },
+          expectFailure: true,
+        },
+      );
+      expect(result.stderr).toContain("both an access-key gate");
+    }
+    expect(requests).toHaveLength(0);
+  });
+
   it("sends visibility and org from flags and stores them in the manifest", async () => {
     const { recipePath } = writeRecipe();
     await run([

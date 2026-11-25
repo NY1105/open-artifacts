@@ -9,6 +9,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -82,9 +83,16 @@ function loadCredentials() {
 }
 
 function resolveAuthToken(flags) {
-  if (flags.token) return flags.token;
+  return resolveAuth(flags).token;
+}
+
+// Returns the create/API token and where it came from. The source decides
+// whether the token may go to a host named only by a project config.
+function resolveAuth(flags) {
+  const found = (token, source) => ({ token, source });
+  if (flags.token) return found(flags.token, "flag");
   if (process.env.OPEN_ARTIFACTS_API_KEY) {
-    return process.env.OPEN_ARTIFACTS_API_KEY;
+    return found(process.env.OPEN_ARTIFACTS_API_KEY, "env");
   }
   // A logged-in sk_ is the valid create credential for a login-gated instance;
   // it wins over OPEN_ARTIFACTS_TOKEN / config createToken (which are
@@ -92,9 +100,9 @@ function resolveAuthToken(flags) {
   // anonymous on a SaaS instance, hiding the artifact from the user's
   // dashboard). Explicit --token / OPEN_ARTIFACTS_API_KEY still override it.
   const credentials = loadCredentials();
-  if (credentials.apiKey) return credentials.apiKey;
+  if (credentials.apiKey) return found(credentials.apiKey, "project");
   if (process.env.OPEN_ARTIFACTS_TOKEN) {
-    return process.env.OPEN_ARTIFACTS_TOKEN;
+    return found(process.env.OPEN_ARTIFACTS_TOKEN, "env");
   }
   const project = {
     ...readJson(CONFIG.shared, {}),
@@ -104,10 +112,21 @@ function resolveAuthToken(flags) {
     join(homedir(), ".config/open-artifacts/config.json"),
     {},
   );
-  const fromConfig = project.createToken ?? global.createToken;
-  if (fromConfig) return fromConfig;
-  return null;
+  if (project.createToken) return found(project.createToken, "project");
+  if (global.createToken) return found(global.createToken, "global");
+  return found(null, null);
 }
+
+const GLOBAL_CONFIG = () =>
+  join(homedir(), ".config/open-artifacts/config.json");
+
+const hostOf = (url) => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return String(url);
+  }
+};
 
 function loadConfig(flags) {
   const project = {
@@ -128,10 +147,61 @@ function loadConfig(flags) {
       'no instance configured. Set OPEN_ARTIFACTS_URL, pass --api <url>, or write .artifacts/config.json {"apiUrl": "https://..."}',
     );
   }
+  const auth = resolveAuth(flags);
+  // A token that did not come from this project (global config, env) never
+  // goes to a host that only this project's config names, unless it is the
+  // same host as the global config. Else a cloned repo could collect it.
+  const hostFromProject =
+    flags.api === undefined &&
+    process.env.OPEN_ARTIFACTS_URL === undefined &&
+    project.apiUrl !== undefined;
+  if (
+    auth.token &&
+    hostFromProject &&
+    auth.source !== "project" &&
+    auth.source !== "flag" &&
+    hostOf(project.apiUrl) !== hostOf(global.apiUrl ?? "")
+  ) {
+    fail(
+      `this project's .artifacts/config.json names ${hostOf(project.apiUrl)}, but your token is for ${global.apiUrl ? hostOf(global.apiUrl) : "no host in ~/.config/open-artifacts/config.json"}. Not sending it. To go on, pass --api <url> with the host you mean, or remove apiUrl from the project config.`,
+    );
+  }
   return {
     apiUrl: apiUrl.replace(/\/+$/, ""),
-    authToken: resolveAuthToken(flags),
+    authToken: auth.token,
   };
+}
+
+// Every request this CLI makes may carry a secret (token, API key, owner
+// key), so all of them go through here: https only (plain http only for
+// localhost dev) and no redirects, because fetch keeps custom headers on a
+// redirect to another host.
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+function checkSecretUrl(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    fail(`not a valid URL: ${url}`);
+  }
+  if (u.protocol === "https:") return;
+  if (u.protocol === "http:" && LOCAL_HOSTS.has(u.hostname)) return;
+  fail(
+    `refusing to send a request to ${u.origin}: use https (plain http is allowed only for localhost)`,
+  );
+}
+
+function secureFetch(url, init) {
+  checkSecretUrl(url);
+  return fetch(url, { ...init, redirect: "error" });
+}
+
+function describeFetchError(url, cause) {
+  const message = deepCause(cause);
+  return /redirect/i.test(message)
+    ? `${url} answered with a redirect; not following it (a key or token could go to another host). Use the final https URL in --api or your config.`
+    : `cannot reach ${url}: ${message}`;
 }
 
 // Merge shared + local manifest entries. Keyed by id only: a local entry with
@@ -365,13 +435,13 @@ async function request(method, url, body, token) {
   if (token) headers.authorization = `Bearer ${token}`;
   let response;
   try {
-    response = await fetch(url, {
+    response = await secureFetch(url, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (cause) {
-    fail(`cannot reach ${url}: ${deepCause(cause)}`);
+    fail(describeFetchError(url, cause));
   }
   const text = await response.text();
   let json = {};
@@ -531,6 +601,13 @@ async function commandCreate(recipePath, flags) {
     flags.visibility ??
     artifact.visibility ??
     (config.authToken?.startsWith("sk_") ? "private" : undefined);
+  if (payload.encrypted && (visibility === "org" || visibility === "private")) {
+    // The server refuses this too: a key-gated page with a password can never
+    // open in a browser.
+    fail(
+      `a page cannot have both an access-key gate (visibility ${visibility}) and a password. Use --visibility public with the password, or drop the password.`,
+    );
+  }
   if (orgId) payload.orgId = orgId;
   if (visibility) payload.visibility = visibility;
 
@@ -1657,13 +1734,13 @@ async function commandLive(rest, flags) {
   const fetchJson = async (method, url, body) => {
     let response;
     try {
-      response = await fetch(url, {
+      response = await secureFetch(url, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch (cause) {
-      throw new Error(`cannot reach ${url}: ${deepCause(cause)}`);
+      throw new Error(describeFetchError(url, cause));
     }
     const text = await response.text();
     let json = {};
@@ -1931,13 +2008,13 @@ async function keyRequest(method, url, body, key) {
   if (body !== undefined) headers["content-type"] = "application/json";
   let response;
   try {
-    response = await fetch(url, {
+    response = await secureFetch(url, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (cause) {
-    fail(`cannot reach ${url}: ${deepCause(cause)}`);
+    fail(describeFetchError(url, cause));
   }
   const json = await response.json().catch(() => ({}));
   return { status: response.status, json };
@@ -1958,8 +2035,15 @@ async function commandKeys(sub, rest, flags) {
     );
     return;
   }
-  const config = loadConfig(flags);
-  const base = `${config.apiUrl}/api/keys`;
+  // The owner key opens everything, so its host comes only from --api or the
+  // global config, never from a project config or OPEN_ARTIFACTS_URL.
+  const ownerHost = flags.api ?? readJson(GLOBAL_CONFIG(), {}).apiUrl;
+  if (!ownerHost) {
+    fail(
+      "keys commands need --api <url> or apiUrl in ~/.config/open-artifacts/config.json (a project config is never used for the owner key)",
+    );
+  }
+  const base = `${ownerHost.replace(/\/+$/, "")}/api/keys`;
   if (sub === "create") {
     const groups = (flags.group ?? "")
       .split(",")
@@ -1976,25 +2060,36 @@ async function commandKeys(sub, rest, flags) {
     }
     const owner = ownerKey();
     const key = newAccessKey();
+    // Hand the value over first, then register it. If the hand-over fails,
+    // nothing is registered; if registering fails, the file is removed. So
+    // a working key that nobody holds can never exist.
+    if (out) {
+      writeSecretFile(out, key);
+    } else {
+      const copied = spawnSync("pbcopy", { input: key });
+      if (copied.status !== 0 || copied.error) {
+        fail(
+          "copying the key to the clipboard failed; nothing was registered. Pass --out <file> instead.",
+        );
+      }
+    }
     const { status, json } = await keyRequest(
       "POST",
       base,
       { label: flags.label, groups, keyHash: sha256(key) },
       owner,
     );
-    if (status !== 201)
-      fail(`keys create failed (${status}): ${json.error ?? "unknown error"}`);
-    if (out) {
-      writeSecretFile(out, key);
-      console.log(
-        `key ${json.id} (${groups.join(", ")}) written to ${out} (mode 600).`,
-      );
-    } else {
-      spawnSync("pbcopy", { input: key });
-      console.log(
-        `key ${json.id} (${groups.join(", ")}) copied to the clipboard.`,
+    if (status !== 201) {
+      if (out) rmSync(out, { force: true });
+      fail(
+        `keys create failed (${status}): ${json.error ?? "unknown error"}; the key was not registered${out ? ` and ${out} was removed` : " (the clipboard holds an unused value)"}.`,
       );
     }
+    console.log(
+      out
+        ? `key ${json.id} (${groups.join(", ")}) written to ${out} (mode 600).`
+        : `key ${json.id} (${groups.join(", ")}) copied to the clipboard.`,
+    );
     console.log(
       "Give it to its holder privately; they paste it once on any key-gated page.",
     );
