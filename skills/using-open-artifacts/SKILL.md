@@ -463,7 +463,8 @@ An instance may gate pages by **group** instead of a password. Set
 access key of that group (or the owner key); the viewer saves the key in its
 browser once. Public pages (the default) are unchanged. Keys are managed by the
 instance owner with `node "$ARTIFACT_CLI" keys owner-init|create|list|revoke`;
-never print, log, or put a key value in a Recipe, URL, or commit. See
+never print, log, or put a key value in a Recipe, URL, or commit. A gated page
+cannot also have a password; the CLI refuses that pair. See
 [deployment.md](references/deployment.md#access-keys).
 
 ## Password protection

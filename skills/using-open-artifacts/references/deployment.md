@@ -174,4 +174,13 @@ page; a viewer key: its groups' pages). Without a key it lists nothing.
 
 Wrong keys are limited to 20 per minute per IP by the `KEY_LIMITER`
 rate-limit binding in `wrangler.jsonc`. Password-protected pages are not
-affected by keys: they still need their password.
+affected by keys: they still need their password. A page cannot be both
+key-gated and password-protected (a browser could never open it); the CLI and
+the server refuse that pair.
+
+The `keys` commands send the owner key only to `--api <url>` or the `apiUrl`
+in `~/.config/open-artifacts/config.json`, never to a host named by a
+project's `.artifacts/config.json` or `OPEN_ARTIFACTS_URL`. Every CLI request
+uses https (plain http only for localhost) and never follows a redirect. A
+token from the global config or the environment is not sent to a host that
+only a project config names; the CLI stops and names both hosts.
