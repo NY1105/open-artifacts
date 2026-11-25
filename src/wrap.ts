@@ -3374,9 +3374,12 @@ const FRAME_TEXT_SCRIPT = `
 // a plain <a href> to another site would load inside the frame (blocked by the
 // host's frame-src) and a link to another artifact would stack a second viewer
 // inside this one. Off-page clicks are handed to the host as oa:open instead;
-// the host decides where they go. In-page #anchors, modified clicks (new tab /
-// window), links with their own target, non-http(s) schemes, and clicks the
-// artifact already handled are left to the browser.
+// the host decides where they go. In-page #anchors scroll this document: a
+// srcdoc frame (password and key pages) would resolve "#x" against the parent
+// page URL and load the viewer inside itself, so the script sets location.hash,
+// which stays in the current document on every frame kind. Modified clicks
+// (new tab / window), links with their own target, non-http(s) schemes, and
+// clicks the artifact already handled are left to the browser.
 const FRAME_LINK_SCRIPT = `
 (function(){
   document.addEventListener("click",function(e){
@@ -3385,7 +3388,8 @@ const FRAME_LINK_SCRIPT = `
     if(!a)return;
     var target=(a.getAttribute("target")||"").toLowerCase();
     if(target&&target!=="_self"&&target!=="_top"&&target!=="_parent")return;
-    if((a.getAttribute("href")||"").charAt(0)==="#")return;
+    var raw=a.getAttribute("href")||"";
+    if(raw.charAt(0)==="#"){e.preventDefault();location.hash=raw.slice(1);return}
     var u;try{u=new URL(a.href)}catch(x){return}
     if(u.protocol!=="http:"&&u.protocol!=="https:")return;
     e.preventDefault();

@@ -30,6 +30,11 @@ Feature: Links inside an artifact
     When the viewer clicks the link
     Then the frame scrolls to #section and no tab opens
 
+  Scenario: In-page anchors on a password page stay in the page
+    Given a password page with <a href="#section">, unlocked
+    When the viewer clicks the link
+    Then the frame scrolls to #section and no viewer loads inside the frame
+
   Scenario: A trailing slash on an artifact URL redirects
     When I GET /a/:id/?v=1
     Then the response is a 301 redirect to /a/:id?v=1
