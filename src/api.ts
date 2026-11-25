@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { Authorizer } from "./authorizer";
-import { validateVisibility } from "./authorizer";
+import { GROUP_PATTERN, validateVisibility } from "./authorizer";
 import type { CreateInput, VersionMeta } from "./domain";
 import {
   MAX_COMMENT_BODY_BYTES,
@@ -32,6 +32,10 @@ export type Bindings = Env & {
   BRAND_CHIP?: string;
   BRAND_STATUS_THEME?: "default" | "dark-console";
   PUBLIC_URL?: string;
+  // SHA-256 (hex) of the owner access key (src/keys.ts). Unset: no owner key.
+  OWNER_KEY_SHA256?: string;
+  // Workers rate-limit binding for wrong access keys (wrangler.jsonc).
+  KEY_LIMITER?: RateLimit;
   // "1" enables the opt-in web-font surface: the /fonts proxy plus a widened
   // font-src/style-src to the CDN allowlist. The sandbox stays opaque either
   // way — the opt-in never grants allow-same-origin (R1). Absent (or any other
@@ -661,6 +665,23 @@ api.patch("/artifacts/:id", async (c) => {
     return c.json({ error: "visibility must be private, org, or public" }, 400);
   }
 
-  await store.updateVisibility(id, v);
-  return c.json({ id, visibility: v });
+  // Optional group change (owner key or a SaaS canManage); undefined keeps it.
+  let orgId: string | null | undefined;
+  if (body.orgId === null) orgId = null;
+  else if (body.orgId !== undefined) {
+    if (typeof body.orgId !== "string" || !GROUP_PATTERN.test(body.orgId)) {
+      return c.json(
+        { error: "orgId must be a group name: a-z, 0-9 and -, at most 40" },
+        400,
+      );
+    }
+    orgId = body.orgId;
+  }
+  const nextOrg = orgId === undefined ? record.orgId : orgId;
+  if (v === "org" && nextOrg === null) {
+    return c.json({ error: 'visibility "org" needs orgId' }, 400);
+  }
+
+  await store.updateVisibility(id, v, orgId);
+  return c.json({ id, visibility: v, orgId: nextOrg });
 });

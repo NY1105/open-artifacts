@@ -144,3 +144,31 @@ Instead of env vars, you can write `.artifacts/config.json` (project) or
   "createToken": "optional-create-token"
 }
 ```
+
+## Access keys
+
+Pages with `visibility: "org"` open only with an access key of their group
+(`org`); `visibility: "private"` opens only with the owner key. Public pages
+are unchanged. A key is saved in the viewer's browser (localStorage on the
+instance origin) and sent only in the `X-OA-Key` header. Keys never publish,
+update, or delete.
+
+Set up once (owner):
+
+```sh
+node "$ARTIFACT_CLI" keys owner-init     # owner key -> ~/.config/open-artifacts/owner-key (0600); prints its SHA-256
+npx wrangler secret put OWNER_KEY_SHA256 # paste the SHA-256, then deploy
+```
+
+Then manage viewer keys (only the hash is sent; the value goes to a 0600 file
+or the clipboard, never the terminal):
+
+```sh
+node "$ARTIFACT_CLI" keys create --group team --label "Anna laptop" [--out anna.key]
+node "$ARTIFACT_CLI" keys list
+node "$ARTIFACT_CLI" keys revoke <id>    # stops on the next request
+```
+
+Wrong keys are limited to 20 per minute per IP by the `KEY_LIMITER`
+rate-limit binding in `wrangler.jsonc`. Password-protected pages are not
+affected by keys: they still need their password.

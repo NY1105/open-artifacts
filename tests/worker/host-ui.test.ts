@@ -52,14 +52,7 @@ describe("host page interactive UI (tasks 009/010/011)", () => {
     expect(html).toContain('"oa-cm-dt-"+id');
   });
 
-  it("keeps the account menu beside its trigger and updates mobile overflow", async () => {
-    const html = await hostHtml();
-    expect(html).toContain("slot.appendChild(btn);slot.appendChild(menu)");
-    expect(html).not.toContain("btn.appendChild(menu)");
-    expect(html).toContain("window.__oaSyncHeaderOverflow");
-  });
-
-  it("renders the coda0 account picture with an initial fallback", async () => {
+  it("makes no upstream account call and allows no outside image hosts", async () => {
     const created = await exports.default.fetch(
       new Request(`${BASE}/api/artifacts`, {
         method: "POST",
@@ -76,13 +69,12 @@ describe("host page interactive UI (tasks 009/010/011)", () => {
     const html = await response.text();
     const csp = response.headers.get("content-security-policy") ?? "";
 
-    expect(csp).toContain(
-      "img-src data: blob: https://lh3.googleusercontent.com https://avatars.githubusercontent.com",
-    );
-    expect(html).toContain("function renderUser(name,picture)");
-    expect(html).toContain("oa-account-av-image");
-    expect(html).toContain("img.addEventListener('error'");
-    expect(html).toContain("typeof user.picture");
+    expect(csp).toContain("img-src data: blob:;");
+    expect(csp).not.toContain("googleusercontent");
+    expect(csp).not.toContain("githubusercontent");
+    expect(html).not.toContain("/api/me");
+    expect(html).not.toContain("/auth/logout");
+    expect(html).not.toContain("/dashboard");
   });
 
   it("styles the compose and pin chrome with tokens and focus rings", async () => {

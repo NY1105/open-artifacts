@@ -44,5 +44,14 @@
   // docs/plans and skills/using-open-artifacts/references/live.md.
   // For LOCAL DEV with Live + owner perms, use wrangler.dev.jsonc:
   //   wrangler dev -c wrangler.dev.jsonc
+  // Wrong access keys (src/keys.ts): 20 per 60 s per client IP, then 429.
+  // Counters are per Cloudflare location, not global.
+  "ratelimits": [
+    {
+      "name": "KEY_LIMITER",
+      "namespace_id": "1564",
+      "simple": { "limit": 20, "period": 60 }
+    }
+  ],
   "observability": { "enabled": true }
 }

@@ -224,8 +224,12 @@ beforeEach(() => {
   );
 });
 
+// A throwaway HOME so the CLI never reads the developer's real global config
+// (~/.config/open-artifacts/config.json and its createToken) during tests.
+const testHome = mkdtempSync(join(tmpdir(), "oa-cli-home-"));
+
 function cleanEnv(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: testHome };
   delete env.CLAUDE_PROJECT_DIR;
   delete env.OPEN_ARTIFACTS_API_KEY;
   delete env.OPEN_ARTIFACTS_TOKEN;

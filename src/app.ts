@@ -20,6 +20,7 @@ import {
   hasBrandConfig,
   statusThemeFor,
 } from "./home";
+import { keyRateLimit, keysApi } from "./keys";
 import { liveApi } from "./live-api";
 import { renderOgCardPng } from "./og";
 import type { ArtifactRecord, ArtifactStore } from "./store";
@@ -29,8 +30,8 @@ import {
   generateNonce,
   hostHeaders,
   hostShell,
+  keyShell,
   notFoundPage,
-  signInToViewPage,
   unlockShell,
   userContentHeaders,
 } from "./wrap";
@@ -113,6 +114,11 @@ export function createApp(
     c.set("authorizer", authorizer);
     await next();
   });
+
+  // Access keys (src/keys.ts): 429 for too many wrong keys, then the
+  // /api/key + owner-only /api/keys routes.
+  app.use("*", keyRateLimit);
+  app.route("/api", keysApi);
 
   // Live edit routes (WS upgrade + agent poll/reply). 404 when the
   // deploy did not bind LIVE_DO; otherwise self-contained under /api/artifacts/:id/live*.
@@ -239,14 +245,26 @@ export function createApp(
         .get("authorizer")
         .authorizeView(c, resolved.record, resolved.version))
     ) {
-      const page =
-        rawVersion === undefined
-          ? signInToViewPage(brand, statusTheme)
-          : notFoundPage(brand, statusTheme);
-      return new Response(page, {
-        status: rawVersion === undefined ? 401 : 404,
-        headers: hostHeaders(nonce),
+      // A public page an authorizer hides (e.g. an old version) stays 404.
+      if (resolved.record.visibility === "public") {
+        return new Response(notFoundPage(brand, statusTheme), {
+          status: 404,
+          headers: hostHeaders(nonce),
+        });
+      }
+      // Key-gated page: a navigation carries no X-OA-Key header, so serve
+      // the key shell. It holds no artifact data; its script fetches /raw
+      // with the saved or typed key (src/keys.ts).
+      const page = keyShell({
+        brand,
+        branded,
+        brandUrl: c.env.BRAND_URL ?? null,
+        artifactId: resolved.record.id,
+        format: resolved.record.format,
+        version: rawVersion ?? null,
+        nonce,
       });
+      return new Response(page, { status: 401, headers: hostHeaders(nonce) });
     }
 
     const { record, version, encrypted } = resolved;

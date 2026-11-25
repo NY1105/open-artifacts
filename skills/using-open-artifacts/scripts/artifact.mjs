@@ -2,7 +2,7 @@
 // Open Artifacts publishing CLI. Zero dependencies; requires Node >= 22.
 // Used by the "artifacts" agent skill; also usable by humans.
 
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import {
   chmodSync,
@@ -1900,6 +1900,148 @@ async function commandLive(rest, flags) {
   }
 }
 
+// --- Access keys (owner only; server side is src/keys.ts) -------------------
+// A key value is made here, on the owner's machine. Only its SHA-256 is sent.
+// The value itself is never printed: it goes to a 0600 file or the clipboard.
+const OWNER_KEY_FILE = () =>
+  join(homedir(), ".config/open-artifacts/owner-key");
+
+const newAccessKey = () => `oak_${randomBytes(32).toString("base64url")}`;
+
+function writeSecretFile(path, value) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  // "wx": never overwrite an existing key file.
+  writeFileSync(path, `${value}\n`, { mode: 0o600, flag: "wx" });
+  chmodSync(path, 0o600);
+}
+
+function ownerKey() {
+  const fromEnv = process.env.OPEN_ARTIFACTS_OWNER_KEY?.trim();
+  if (fromEnv) return fromEnv;
+  if (existsSync(OWNER_KEY_FILE())) {
+    return readFileSync(OWNER_KEY_FILE(), "utf8").trim();
+  }
+  fail(
+    `no owner key: set OPEN_ARTIFACTS_OWNER_KEY or run "keys owner-init" (file ${OWNER_KEY_FILE()})`,
+  );
+}
+
+async function keyRequest(method, url, body, key) {
+  const headers = { "x-oa-key": key };
+  if (body !== undefined) headers["content-type"] = "application/json";
+  let response;
+  try {
+    response = await fetch(url, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (cause) {
+    fail(`cannot reach ${url}: ${deepCause(cause)}`);
+  }
+  const json = await response.json().catch(() => ({}));
+  return { status: response.status, json };
+}
+
+async function commandKeys(sub, rest, flags) {
+  if (sub === "owner-init") {
+    const path = OWNER_KEY_FILE();
+    if (existsSync(path)) fail(`${path} already exists; not overwriting it`);
+    const key = newAccessKey();
+    writeSecretFile(path, key);
+    console.log(
+      `owner key written to ${path} (mode 600); it is not shown here.`,
+    );
+    console.log(`SHA-256: ${sha256(key)}`);
+    console.log(
+      "next: run `npx wrangler secret put OWNER_KEY_SHA256` in the engine repo and paste the SHA-256 above.",
+    );
+    return;
+  }
+  const config = loadConfig(flags);
+  const base = `${config.apiUrl}/api/keys`;
+  if (sub === "create") {
+    const groups = (flags.group ?? "")
+      .split(",")
+      .map((g) => g.trim())
+      .filter(Boolean);
+    if (groups.length === 0)
+      fail("keys create needs --group <name>[,<name>...]");
+    if (!flags.label) fail('keys create needs --label "<who or which device>"');
+    const out = flags.out ? resolve(flags.out) : null;
+    if (out && existsSync(out))
+      fail(`${out} already exists; not overwriting it`);
+    if (!out && spawnSync("which", ["pbcopy"]).status !== 0) {
+      fail("no clipboard (pbcopy) here; pass --out <file> to save the key");
+    }
+    const owner = ownerKey();
+    const key = newAccessKey();
+    const { status, json } = await keyRequest(
+      "POST",
+      base,
+      { label: flags.label, groups, keyHash: sha256(key) },
+      owner,
+    );
+    if (status !== 201)
+      fail(`keys create failed (${status}): ${json.error ?? "unknown error"}`);
+    if (out) {
+      writeSecretFile(out, key);
+      console.log(
+        `key ${json.id} (${groups.join(", ")}) written to ${out} (mode 600).`,
+      );
+    } else {
+      spawnSync("pbcopy", { input: key });
+      console.log(
+        `key ${json.id} (${groups.join(", ")}) copied to the clipboard.`,
+      );
+    }
+    console.log(
+      "Give it to its holder privately; they paste it once on any key-gated page.",
+    );
+    return;
+  }
+  if (sub === "list") {
+    const { status, json } = await keyRequest(
+      "GET",
+      base,
+      undefined,
+      ownerKey(),
+    );
+    if (status !== 200)
+      fail(`keys list failed (${status}): ${json.error ?? "unknown error"}`);
+    for (const k of json.keys ?? []) {
+      console.log(
+        [
+          k.id,
+          k.label,
+          k.groups.join(","),
+          k.createdAt,
+          k.revokedAt ? `revoked ${k.revokedAt}` : "active",
+        ].join("\t"),
+      );
+    }
+    return;
+  }
+  if (sub === "revoke") {
+    if (!rest[0]) fail("keys revoke needs a key id (see keys list)");
+    const { status, json } = await keyRequest(
+      "DELETE",
+      `${base}/${encodeURIComponent(rest[0])}`,
+      undefined,
+      ownerKey(),
+    );
+    if (status !== 200)
+      fail(`keys revoke failed (${status}): ${json.error ?? "unknown error"}`);
+    console.log(
+      `key ${rest[0]} revoked; it stops working on the next request.`,
+    );
+    return;
+  }
+  fail(
+    "usage: artifact.mjs keys owner-init | create --group g --label l [--out file] | list | revoke <id>",
+  );
+}
+
 const HELP = `usage: artifact.mjs <command> [options]
 
 commands:
@@ -1929,6 +2071,12 @@ commands:
                        credentials.json (requires a SaaS instance)
   logout               remove the stored API key from credentials.json
   whoami               print the authenticated SaaS user for the current API key
+  keys owner-init      make the owner access key (0600 file) and print its SHA-256
+  keys create --group g[,g2] --label l [--out file]
+                       register a viewer key; value goes to the file or clipboard
+  keys list | keys revoke <id>
+                       manage viewer keys (owner key from OPEN_ARTIFACTS_OWNER_KEY
+                       or ~/.config/open-artifacts/owner-key)
   live <id>            live editing: poll one event (stdout JSON, exit),
                        or --reply <eid> <status> --version <n> [--data <json>]
                        to ack (--data carries the canonical edit-result JSON)
@@ -1985,6 +2133,8 @@ async function main() {
       token: { type: "string" },
       visibility: { type: "string" },
       org: { type: "string" },
+      group: { type: "string" },
+      out: { type: "string" },
       provider: { type: "string" },
       port: { type: "string" },
       force: { type: "boolean" },
@@ -2068,6 +2218,9 @@ async function main() {
       break;
     case "whoami":
       await commandWhoami(flags);
+      break;
+    case "keys":
+      await commandKeys(rest[0], rest.slice(1), flags);
       break;
     case "live":
       await commandLive(rest, flags);
