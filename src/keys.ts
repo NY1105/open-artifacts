@@ -88,15 +88,22 @@ export function canViewWithKey(
   );
 }
 
-// Answers 429 for a request that carries a wrong key from an address that
-// sent too many. Mounted before every route.
+// Mounted before every route. For a request that carries a key:
+// - answers 429 when the address sent too many wrong keys;
+// - marks the answer "private, no-store". Gated content is only ever served
+//   to a request with a key, so this covers every route that can serve it
+//   (/raw, /frame, metadata, comments, /og, directory, ...), not a list.
 export const keyRateLimit: MiddlewareHandler<AppContext> = async (c, next) => {
-  if (c.req.header(KEY_HEADER) !== undefined) {
-    if ((await keyGrant(c)).kind === "limited") {
-      return c.json({ error: "too many wrong keys; wait a minute" }, 429);
-    }
+  if (c.req.header(KEY_HEADER) === undefined) return next();
+  if ((await keyGrant(c)).kind === "limited") {
+    return c.json({ error: "too many wrong keys; wait a minute" }, 429, {
+      "cache-control": "private, no-store",
+    });
   }
   await next();
+  // A fresh Response: some answers (assets, R2) have immutable headers.
+  c.res = new Response(c.res.body, c.res);
+  c.res.headers.set("cache-control", "private, no-store");
 };
 
 // Wraps the deploy's authorizer. Public pages and every write path keep the
