@@ -10,10 +10,9 @@ URLs, protect them with passwords (zero-knowledge, client-side encryption),
 and keep them updated as the project they describe evolves. Runs entirely on
 Cloudflare (Workers + D1 + R2), fits in the free tier, no accounts anywhere.
 
-> **Hosted or self-hosted.** [coda0.com](https://coda0.com) is the official
-> managed instance, run by the project — point your agent at it for zero-setup
-> publishing. Or self-host the engine on your own Cloudflare account (see
-> below); it's the same MIT-licensed code either way.
+> **Self-hosted.** This copy runs at
+> [artifacts.nicholasyan.site](https://artifacts.nicholasyan.site) and is
+> maintained on its own, without the original upstream project.
 
 ```mermaid
 flowchart LR
@@ -29,22 +28,20 @@ flowchart LR
 ## Give your agent the skill
 
 ```sh
-npx skills add coda0HQ/open-artifacts -s using-open-artifacts   # project scope (.claude/skills/)
-npx skills add coda0HQ/open-artifacts -s using-open-artifacts -g  # or user scope
+git clone https://github.com/NY1105/open-artifacts
+node open-artifacts/scripts/install-skill.mjs           # --dry-run to preview
 ```
 
 Works with Claude Code and any agent supporting the
-[Agent Skills](https://agentskills.io) standard. Then point it at an instance —
-the hosted one, or your own:
+[Agent Skills](https://agentskills.io) standard. Then point it at the instance:
 
 ```sh
-export OPEN_ARTIFACTS_URL=https://coda0.com   # hosted; or your self-hosted URL
+export OPEN_ARTIFACTS_URL=https://artifacts.nicholasyan.site
 ```
 
-No instance yet? `references/deployment.md` (bundled with the skill) lists
-three ways to get one: use the public shared instance with zero setup,
-self-host on your own Cloudflare account, or share a team instance, with a
-trust-model table for picking based on content sensitivity.
+Want your own instance? `references/deployment.md` (bundled with the skill)
+shows how to self-host on your own Cloudflare account or share one with a
+team, with a trust-model table for picking based on content sensitivity.
 
 The bundled `SKILL.md` and `references/design.md` teach the agent the design
 philosophy: an expert-designer workflow (understand, explore, plan, build,
@@ -89,7 +86,7 @@ horizontal scrolling and heading overflow without writing project state.
 ## Deploy your own instance
 
 ```sh
-git clone https://github.com/coda0HQ/open-artifacts && cd open-artifacts
+git clone https://github.com/NY1105/open-artifacts && cd open-artifacts
 pnpm install
 npx wrangler d1 create open-artifacts        # put database_id into wrangler.jsonc
 npx wrangler r2 bucket create open-artifacts-content

@@ -9,9 +9,8 @@
 并在它所描述的项目演进时保持更新。完全跑在 Cloudflare 上（Workers + D1 + R2），
 免费额度就够用，任何地方都不需要账号。
 
-> **托管或自托管。** [coda0.com](https://coda0.com) 是由项目官方运营的托管实例——
-> 把你的 agent 指向它即可零配置发布；也可以在自己的 Cloudflare 账号上自托管这个引擎
-> （见下文），两者是同一份 MIT 许可的代码。
+> **自托管。** 这份代码运行在
+> [artifacts.nicholasyan.site](https://artifacts.nicholasyan.site)，独立维护，不再依赖原上游项目。
 
 ```mermaid
 flowchart LR
@@ -27,19 +26,19 @@ flowchart LR
 ## 给你的 agent 装上技能
 
 ```sh
-npx skills add coda0HQ/open-artifacts -s using-open-artifacts   # 项目作用域（.claude/skills/）
-npx skills add coda0HQ/open-artifacts -s using-open-artifacts -g  # 或用户作用域
+git clone https://github.com/NY1105/open-artifacts
+node open-artifacts/scripts/install-skill.mjs           # 先加 --dry-run 预览
 ```
 
 兼容 Claude Code 以及任何支持
-[Agent Skills](https://agentskills.io) 标准的 agent。然后把它指向一个实例——官方托管的，或你自己的：
+[Agent Skills](https://agentskills.io) 标准的 agent。然后把它指向这个实例：
 
 ```sh
-export OPEN_ARTIFACTS_URL=https://coda0.com   # 托管实例，或你自托管的 URL
+export OPEN_ARTIFACTS_URL=https://artifacts.nicholasyan.site
 ```
 
-还没有实例？随技能附带的 `references/deployment.md` 列了三种获取方式：零配置使用公共共享实例、
-在自己的 Cloudflare 账号自托管，或共享一个团队实例，并附信任模型表帮助按内容敏感度选择。
+想要自己的实例？随技能附带的 `references/deployment.md` 说明如何在自己的 Cloudflare 账号自托管
+或与团队共享一个实例，并附信任模型表帮助按内容敏感度选择。
 
 随附的 `SKILL.md` 和 `references/design.md` 教会 agent 设计理念：专家设计师式的工作流
 （理解、探索、规划、构建、验证），一份明确的反 AI 套路清单，现代 CSS 实用技巧，
@@ -71,7 +70,7 @@ node skills/using-open-artifacts/scripts/artifact.mjs create \
 ## 部署你自己的实例
 
 ```sh
-git clone https://github.com/coda0HQ/open-artifacts && cd open-artifacts
+git clone https://github.com/NY1105/open-artifacts && cd open-artifacts
 pnpm install
 npx wrangler d1 create open-artifacts        # 把 database_id 写进 wrangler.jsonc
 npx wrangler r2 bucket create open-artifacts-content

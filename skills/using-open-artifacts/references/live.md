@@ -1,6 +1,6 @@
 # Live edit (SaaS instances)
 
-A hosted instance that bound a `LIVE_DO` Durable Object (coda0.com) supports
+An instance that bound a `LIVE_DO` Durable Object supports
 **live editing**: in the artifact viewer, open Live, pick an element, type a
 prompt, and the authoring agent edits the artifact source locally and
 republishes. A WebSocket pushes the `done` ack to the browser, which reloads
@@ -36,8 +36,8 @@ picking.
 Copy this block to your agent so it runs the live-edit loop on an artifact:
 
 ```
-Live-edit artifact <ID> at coda0.com:
-1. Ensure OPEN_ARTIFACTS_URL=https://coda0.com and logged in
+Live-edit artifact <ID> at <instance>:
+1. Ensure OPEN_ARTIFACTS_URL=<instance> and logged in
    (`node "$ARTIFACT_CLI" whoami` must succeed).
 2. Start the watcher (stays online for the whole session):
    node "$ARTIFACT_CLI" live <ID> --watch
@@ -46,7 +46,7 @@ Live-edit artifact <ID> at coda0.com:
    - Your ONLY job is this watcher — do NOT operate the viewer page yourself
      (no browser automation, no clicking Live, picking elements, or typing
      prompts). The user drives the page.
-3. The user opens https://coda0.com/a/<ID>, clicks Live (this arms the picker immediately). After an element is picked, the frame picker locks while its prompt input is open, so another element cannot replace the current draft. Pressing Enter (or Add) commits that element+prompt pair and re-arms the picker for the next item. They may also draw strokes or drop comment pins over the picked element. When all elements are described, they hit Submit.
+3. The user opens <instance>/a/<ID>, clicks Live (this arms the picker immediately). After an element is picked, the frame picker locks while its prompt input is open, so another element cannot replace the current draft. Pressing Enter (or Add) commits that element+prompt pair and re-arms the picker for the next item. They may also draw strokes or drop comment pins over the picked element. When all elements are described, they hit Submit.
 4. Your watcher prints a generate event:
    {type:'generate', id, items:[{element:{tagName,id,classes,textContent,outerHTML,computedStyles,parentContext,boundingRect,rect}, prompt}], comments?, strokes?}
    - Each item carries its own `element` (full context) and `prompt` (the user's freeform description for that element).

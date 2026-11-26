@@ -158,11 +158,6 @@ export function userContentHeaders(options: {
 // just enough for same-origin API calls and the embed; everything else stays
 // locked down like the artifact frame.
 export function hostContentSecurityPolicy(nonce: string): string {
-  // coda0's account chip loads provider-hosted profile pictures. Keep the
-  // allowlist limited to the two identity providers that supply those URLs;
-  // the artifact frame below remains isolated from all external images.
-  const accountAvatarHosts =
-    "https://lh3.googleusercontent.com https://avatars.githubusercontent.com";
   return [
     "default-src 'none'",
     // script-src is nonce-only with 'self' (same-origin /vendor/... runtime
@@ -174,7 +169,7 @@ export function hostContentSecurityPolicy(nonce: string): string {
     // the WASM fetch anyway, and it never runs MediaPipe).
     `script-src ${scriptSrcForNonce("'self'", nonce)} 'wasm-unsafe-eval'`,
     "style-src 'unsafe-inline'",
-    `img-src data: blob: ${accountAvatarHosts}`,
+    "img-src data: blob:",
     "font-src data:",
     "media-src data: blob:",
     "connect-src 'self'",
@@ -283,7 +278,7 @@ img,video,canvas{max-width:100%}
 .oa-header-panel [data-oa-header-secondary]{justify-content:flex-start;gap:.5rem;width:100%;height:36px;padding:0 .375rem}
 .oa-header-panel .oa-cm-toggle,.oa-header-panel #oa-theme-toggle{justify-content:flex-start;gap:.5rem;width:100%;height:36px;padding:0 .375rem}
 .oa-header-panel .oa-account-slot{width:100%;margin:0}
-.oa-header-panel .oa-account-btn,.oa-header-panel .oa-account-signin{justify-content:flex-start;width:100%;height:36px;padding-inline:.375rem;border-radius:4px}
+.oa-header-panel .oa-account-btn{justify-content:flex-start;width:100%;height:36px;padding-inline:.375rem;border-radius:4px}
 .oa-header-panel .oa-account-menu{position:static;width:100%;margin-top:.25rem;padding:.25rem 0 0;border:0;border-top:1px solid var(--oa-border);border-radius:0;box-shadow:none}
 }
 `;
@@ -1075,84 +1070,21 @@ const HOST_FRAME_CSS = `
 .oa-live-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 `;
 
-// Account chip in the coda0 service header: provider avatar (with a name-initial
-// fallback) + dropdown (dashboard / sign out), or a "Sign in" link when no
-// session. Driven by a same-origin fetch('/api/me') from coda0's hosted account
-// service, which returns {user:{name,picture}}. A self-host without that
-// endpoint gets a non-200 and the chip stays empty.
+// Header slot styles. The slot stays empty until a later feature fills it;
+// the button/menu rules are the shared chip pattern for that content.
 const ACCOUNT_CSS = `
 .oa-account-slot{position:relative;display:inline-flex;align-items:center;flex-shrink:0;min-height:28px}
 .oa-account-slot:empty{display:none}
-.oa-account-loading{width:20px;height:20px;border:2px solid color-mix(in oklab,var(--oa-fg),transparent 85%);border-top-color:var(--oa-accent);border-radius:50%;animation:oa-spin .8s linear infinite}
-@keyframes oa-spin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.oa-account-loading{animation:none;opacity:.5}}
 .oa-account-btn{position:relative;display:inline-flex;align-items:center;gap:.4rem;height:28px;padding:0 .35rem 0 .3rem;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--oa-fg);font:inherit;font-size:.75rem;line-height:1;cursor:pointer;transition:color .15s,background .15s}
 .oa-account-btn:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
 .oa-account-btn:active{transform:translateY(1px)}
 @media (hover:hover) and (pointer:fine){.oa-account-btn:hover{background:color-mix(in oklab,var(--oa-fg),transparent 90%)}}
-.oa-account-av{flex-shrink:0;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;overflow:hidden;background:color-mix(in oklab,var(--oa-fg),transparent 88%);color:var(--oa-fg);font-size:.7rem;font-weight:600;line-height:1;text-transform:uppercase;user-select:none}
-.oa-account-av-image{display:block;width:100%;height:100%;object-fit:cover}
 .oa-account-name{max-width:8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .oa-account-menu{position:absolute;top:calc(100% + 4px);right:0;min-width:9rem;padding:.25rem;border:1px solid var(--oa-border);border-radius:6px;background:var(--oa-bg);box-shadow:0 4px 12px -2px color-mix(in oklab,var(--oa-fg),transparent 78%);z-index:2147483646}
 .oa-account-menu[hidden]{display:none}
 .oa-account-menu a,.oa-account-menu button{display:block;width:100%;text-align:left;padding:.375rem .5rem;border:0;border-radius:4px;background:none;color:var(--oa-fg);font:inherit;font-size:.78rem;cursor:pointer;text-decoration:none}
 .oa-account-menu a:focus-visible,.oa-account-menu button:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
 @media (hover:hover) and (pointer:fine){.oa-account-menu a:hover,.oa-account-menu button:hover{background:color-mix(in oklab,var(--oa-fg),transparent 94%)}}
-.oa-account-signin{display:inline-flex;align-items:center;height:28px;padding:0 .7rem;border-radius:999px;border:1px solid var(--oa-border);background:var(--oa-accent);color:var(--oa-accent-on);font:inherit;font-size:.75rem;font-weight:600;line-height:1;cursor:pointer;text-decoration:none;transition:background .15s,transform .06s}
-.oa-account-signin:active{transform:translateY(1px)}
-.oa-account-signin:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
-@media (hover:hover) and (pointer:fine){.oa-account-signin:hover{background:color-mix(in oklab,var(--oa-accent),var(--oa-fg) 10%)}}
-`;
-
-// Fetches /api/me (same-origin, connect-src 'self') and renders an account chip
-// into #oa-account-slot. Resilient: any non-200 hides the slot (a self-host with
-// no /api/me keeps today's chrome). On coda0 a session returns
-// {user:{name,email,picture}}; 401 renders a "Sign in" link to /login. Logout
-// is POST /auth/logout (no body).
-const ACCOUNT_SCRIPT = `
-(function(){
-  var slot=document.getElementById('oa-account-slot');
-  if(!slot)return;
-  function initial(name){var ch=[...String(name||'').trim()][0];return ch?ch.toUpperCase():'?';}
-  function initialAvatar(name){var fallback=document.createElement('span');fallback.className='oa-account-av';fallback.setAttribute('aria-hidden','true');fallback.textContent=initial(name);return fallback;}
-  function syncOverflow(){if(window.__oaSyncHeaderOverflow)window.__oaSyncHeaderOverflow();}
-  function clear(){slot.innerHTML='';syncOverflow();}
-  function showLoading(){slot.innerHTML='<div class="oa-account-loading" role="status" aria-label="Loading account"></div>';syncOverflow();}
-  function renderSignin(){slot.innerHTML='<a class="oa-account-signin" href="/login">Sign in</a>';syncOverflow();}
-  function renderUser(name,picture){
-    var btn=document.createElement('button');btn.type='button';btn.id='oa-account-button';btn.className='oa-account-btn';btn.setAttribute('aria-haspopup','menu');btn.setAttribute('aria-expanded','false');btn.setAttribute('aria-controls','oa-account-menu');
-    var av=initialAvatar(name);
-    if(picture){
-      var img=document.createElement('img');img.className='oa-account-av-image';img.src=picture;img.alt='';
-      img.addEventListener('error',function(){av.replaceWith(initialAvatar(name));});
-      av.textContent='';av.appendChild(img);
-    }
-    var nm=document.createElement('span');nm.className='oa-account-name';nm.textContent=name||'Account';
-    btn.appendChild(av);btn.appendChild(nm);
-    var menu=document.createElement('div');menu.id='oa-account-menu';menu.className='oa-account-menu';menu.setAttribute('role','menu');menu.hidden=true;
-    var dash=document.createElement('a');dash.href='/dashboard';dash.setAttribute('role','menuitem');dash.textContent='Dashboard';
-    var lo=document.createElement('button');lo.type='button';lo.setAttribute('role','menuitem');lo.textContent='Sign out';
-    lo.addEventListener('click',function(){fetch('/auth/logout',{method:'POST',credentials:'same-origin'}).then(function(){location.href='/';}).catch(function(){location.href='/';});});
-    menu.appendChild(dash);menu.appendChild(lo);
-    btn.addEventListener('click',function(e){e.stopPropagation();var open=menu.hidden;menu.hidden=!open;btn.setAttribute('aria-expanded',String(open));});
-    var closeMenu=function(e){if(e.key==='Escape'&&!menu.hidden){e.stopPropagation();menu.hidden=true;btn.setAttribute('aria-expanded','false');btn.focus();}};
-    btn.addEventListener('keydown',closeMenu);menu.addEventListener('keydown',closeMenu);
-    document.addEventListener('click',function(){menu.hidden=true;btn.setAttribute('aria-expanded','false');});
-    slot.innerHTML='';slot.appendChild(btn);slot.appendChild(menu);syncOverflow();
-  }
-  showLoading();
-  // Defer the /api/me fetch so it doesn't compete with the iframe load for
-  // network bandwidth. The account chip is above-the-fold but non-critical;
-  // requestIdleCallback (or a 0ms timeout fallback) lets the browser finish
-  // first-paint and iframe negotiation before spending a round-trip on auth.
-  var fire=function(){
-    fetch('/api/me',{credentials:'same-origin'}).then(function(r){if(!r.ok){if(r.status===401)renderSignin();else clear();return null;}return r.json();}).then(function(me){
-      if(!me){clear();return;}var user=me.user||{};var name=user.name||user.email||null;var picture=typeof user.picture==='string'?user.picture:null;if(name)renderUser(name,picture);else renderSignin();
-    }).catch(clear);
-  };
-  if(window.requestIdleCallback){window.requestIdleCallback(fire,{timeout:2000});}
-  else{setTimeout(fire,0);}
-})();
 `;
 
 export interface FrameDocumentOptions {
@@ -2522,7 +2454,6 @@ ${commentsDataScript(commentsList)}
 <script nonce="${nonce}">${escapeInlineScript(hostBridgeScript(artifactId))}</script>
 <script nonce="${nonce}">${VISIBILITY_SCRIPT}</script>
 <script nonce="${nonce}">${escapeInlineScript(HOST_UI_SCRIPT)}</script>
-<script nonce="${nonce}">${escapeInlineScript(ACCOUNT_SCRIPT)}</script>
 ${liveEnabled || handoffEnabled ? `<script nonce="${nonce}">${escapeInlineScript(DOCK_SCRIPT)}</script>` : ""}
 ${liveEnabled ? `<script nonce="${nonce}">${escapeInlineScript(LIVE_SCRIPT)}</script>` : ""}
 ${handoffEnabled ? `<script nonce="${nonce}">${escapeInlineScript(handoffScript(HANDOFF_SVGS))}</script>` : ""}

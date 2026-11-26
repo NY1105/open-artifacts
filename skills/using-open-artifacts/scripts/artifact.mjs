@@ -506,7 +506,7 @@ async function commandCreate(recipePath, flags) {
   const config = loadConfig(flags);
   if (!config.authToken) {
     // Non-blocking: an open self-hosted instance legitimately allows anonymous
-    // create. But a login-gated instance (coda0.com) will 401 this request and
+    // create. But a login-gated (SaaS) instance will 401 this request and
     // even a successful channel-publish lands as anonymous (owner_id empty),
     // so the artifact won't appear in the user's dashboard. Warn up front.
     console.error(
