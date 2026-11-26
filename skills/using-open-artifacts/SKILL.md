@@ -454,6 +454,21 @@ it only changes **which artifacts the Stop hook is allowed to flag at all**:
 - Turning it **off** (`node "$ARTIFACT_CLI" auto-update <id> off`) leaves any
   installed hook in place; it just stops mentioning this artifact.
 
+## Access keys (group pages)
+
+An instance may gate pages by **group** instead of a password. Set
+`artifact.visibility: "org"` and `artifact.org: "<group>"` in the Recipe (or
+`"private"` for owner-only). Such a page opens only for a browser holding an
+access key of that group (or the owner key); the viewer saves the key in its
+browser once. Public pages (the default) are unchanged. Keys are managed by the
+instance owner with `node "$ARTIFACT_CLI" keys owner-init|create|list|revoke`;
+never print, log, or put a key value in a Recipe, URL, or commit. A gated page
+cannot also have a password; the CLI refuses that pair. The CLI sends a token
+or key only to the host recorded for it or typed with `--api`: pair
+`OPEN_ARTIFACTS_TOKEN` with `OPEN_ARTIFACTS_URL`, and run a project with an old
+`credentials.json` once with `--api <host>`. See
+[deployment.md](references/deployment.md#access-keys).
+
 ## Password protection
 
 ```

@@ -21,6 +21,9 @@ export interface Authorizer {
   canManage(c: Context, record: ArtifactRecord): Promise<boolean>;
 }
 
+// A page's group (stored in artifacts.org_id) and an access key's groups.
+export const GROUP_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
 export function validateVisibility(raw: unknown): Visibility | null {
   if (raw === "private" || raw === "org" || raw === "public") return raw;
   return null;

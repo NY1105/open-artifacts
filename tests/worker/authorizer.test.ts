@@ -228,7 +228,7 @@ describe("Visibility gate", () => {
     expect(await ownerView.text()).toContain('id="oa-version-select"');
   });
 
-  it("returns sign-in page on /a/:id for private artifacts when view is denied", async () => {
+  it("returns the access-key page on /a/:id for private artifacts when view is denied", async () => {
     const authorizer = stubAuthorizer({
       grant: { ownerId: "u1", orgId: null, visibility: "private" },
     });
@@ -238,8 +238,8 @@ describe("Visibility gate", () => {
     const res = await fetchWith(app, new Request(`${BASE}/a/${created.id}`));
     expect(res.status).toBe(401);
     const html = await res.text();
-    expect(html).toContain("Sign in to view");
-    expect(html).toContain('href="/login"');
+    expect(html).toContain('id="oa-key-form"');
+    expect(html).not.toContain('href="/login"');
     expect(html).not.toContain("Artifact not found");
   });
 

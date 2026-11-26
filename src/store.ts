@@ -23,6 +23,15 @@ export interface ArtifactRecord extends ArtifactMeta {
   visibility: Visibility;
 }
 
+export interface AccessKeyMeta {
+  id: string;
+  label: string;
+  role: "viewer";
+  groups: string[];
+  createdAt: string;
+  revokedAt: string | null;
+}
+
 export interface StoredContent {
   body: string;
   encrypted: EncryptionParams | null;
@@ -57,7 +66,22 @@ export interface ArtifactStore {
     input: UpdateInput,
   ): Promise<number | { conflict: true; currentVersion: number }>;
   delete(id: string): Promise<void>;
-  updateVisibility(id: string, visibility: Visibility): Promise<void>;
+  // orgId undefined keeps the current group; null clears it.
+  updateVisibility(
+    id: string,
+    visibility: Visibility,
+    orgId?: string | null,
+  ): Promise<void>;
+
+  // Access keys (src/keys.ts). Only the SHA-256 of a key is stored.
+  addAccessKey(input: {
+    label: string;
+    groups: string[];
+    keyHash: string;
+  }): Promise<AccessKeyMeta>;
+  listAccessKeys(): Promise<AccessKeyMeta[]>;
+  findAccessKey(keyHash: string): Promise<AccessKeyMeta | null>;
+  revokeAccessKey(id: string): Promise<boolean>;
   listComments(artifactId: string): Promise<CommentMeta[]>;
   addComment(
     artifactId: string,
@@ -167,6 +191,16 @@ const SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_handoffs_artifact_created
     ON handoffs(artifact_id, created_at)`,
+  // Access keys: a viewer key opens pages whose org_id is one of its groups.
+  // The owner key is not stored here (Worker secret OWNER_KEY_SHA256).
+  `CREATE TABLE IF NOT EXISTS access_keys (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    groups TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT
+  )`,
 ];
 
 // Convention (#33): SCHEMA is the full current shape for fresh DBs; MIGRATIONS
@@ -238,6 +272,16 @@ const MIGRATIONS = [
   // wiped rows is NOT swept here (SQL can't touch R2); the artifact-delete
   // prefix sweep handoff/<artifactId>/ covers them when the artifact goes.
   `DELETE FROM handoffs WHERE id NOT LIKE '%\\_v%' ESCAPE '\\'`,
+  // Access keys: a viewer key opens pages whose org_id is one of its groups.
+  // The owner key is not stored here (Worker secret OWNER_KEY_SHA256).
+  `CREATE TABLE IF NOT EXISTS access_keys (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    groups TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT
+  )`,
 ];
 
 // After the ALTERs above add columns to existing rows with empty defaults,
@@ -369,6 +413,23 @@ function toRecord(row: ArtifactRow): ArtifactRecord {
     visibility: (row.visibility ?? "public") as Visibility,
   };
 }
+
+interface AccessKeyRow {
+  id: string;
+  label: string;
+  groups: string;
+  created_at: string;
+  revoked_at: string | null;
+}
+
+const toAccessKey = (row: AccessKeyRow): AccessKeyMeta => ({
+  id: row.id,
+  label: row.label,
+  role: "viewer",
+  groups: JSON.parse(row.groups) as string[],
+  createdAt: row.created_at,
+  revokedAt: row.revoked_at,
+});
 
 const defaultOwnership = (): OwnershipGrant => ({
   ownerId: "",
@@ -786,15 +847,88 @@ export class D1R2Store implements ArtifactStore {
     ]);
   }
 
-  async updateVisibility(id: string, visibility: Visibility): Promise<void> {
+  async updateVisibility(
+    id: string,
+    visibility: Visibility,
+    orgId?: string | null,
+  ): Promise<void> {
     await ensureSchema(this.db);
     const now = new Date().toISOString();
+    const statement =
+      orgId === undefined
+        ? this.db
+            .prepare(
+              "UPDATE artifacts SET visibility = ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(visibility, now, id)
+        : this.db
+            .prepare(
+              "UPDATE artifacts SET visibility = ?, org_id = ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(visibility, orgId, now, id);
+    await statement.run();
+  }
+
+  async addAccessKey(input: {
+    label: string;
+    groups: string[];
+    keyHash: string;
+  }): Promise<AccessKeyMeta> {
+    await ensureSchema(this.db);
+    const meta: AccessKeyMeta = {
+      id: generateId(),
+      label: input.label,
+      role: "viewer",
+      groups: input.groups,
+      createdAt: new Date().toISOString(),
+      revokedAt: null,
+    };
     await this.db
       .prepare(
-        "UPDATE artifacts SET visibility = ?, updated_at = ? WHERE id = ?",
+        "INSERT INTO access_keys (id, label, groups, key_hash, created_at) VALUES (?, ?, ?, ?, ?)",
       )
-      .bind(visibility, now, id)
+      .bind(
+        meta.id,
+        meta.label,
+        JSON.stringify(meta.groups),
+        input.keyHash,
+        meta.createdAt,
+      )
       .run();
+    return meta;
+  }
+
+  async listAccessKeys(): Promise<AccessKeyMeta[]> {
+    await ensureSchema(this.db);
+    const { results } = await this.db
+      .prepare(
+        "SELECT id, label, groups, created_at, revoked_at FROM access_keys ORDER BY created_at, id",
+      )
+      .all<AccessKeyRow>();
+    return results.map(toAccessKey);
+  }
+
+  async findAccessKey(keyHash: string): Promise<AccessKeyMeta | null> {
+    await ensureSchema(this.db);
+    // Read on every request, no cache: a revoked key fails on the next call.
+    const row = await this.db
+      .prepare(
+        "SELECT id, label, groups, created_at, revoked_at FROM access_keys WHERE key_hash = ? AND revoked_at IS NULL",
+      )
+      .bind(keyHash)
+      .first<AccessKeyRow>();
+    return row ? toAccessKey(row) : null;
+  }
+
+  async revokeAccessKey(id: string): Promise<boolean> {
+    await ensureSchema(this.db);
+    const result = await this.db
+      .prepare(
+        "UPDATE access_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+      )
+      .bind(new Date().toISOString(), id)
+      .run();
+    return (result.meta.changes ?? 0) > 0;
   }
 
   async listComments(artifactId: string): Promise<CommentMeta[]> {

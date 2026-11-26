@@ -127,3 +127,54 @@ Instead of env vars, you can write `.artifacts/config.json` (project) or
   "createToken": "optional-create-token"
 }
 ```
+
+## Access keys
+
+Pages with `visibility: "org"` open only with an access key of their group
+(`org`); `visibility: "private"` opens only with the owner key. Public pages
+are unchanged. A key is saved in the viewer's browser (localStorage on the
+instance origin) and sent only in the `X-OA-Key` header. Keys never publish,
+update, or delete.
+
+Set up once (owner):
+
+```sh
+node "$ARTIFACT_CLI" keys owner-init     # owner key -> ~/.config/open-artifacts/owner-key (0600); prints its SHA-256
+npx wrangler secret put OWNER_KEY_SHA256 # paste the SHA-256, then deploy
+```
+
+Then manage viewer keys (only the hash is sent; the value goes to a 0600 file
+or the clipboard, never the terminal):
+
+```sh
+node "$ARTIFACT_CLI" keys create --group team --label "Anna laptop" [--out anna.key]
+node "$ARTIFACT_CLI" keys list
+node "$ARTIFACT_CLI" keys revoke <id>    # stops on the next request
+```
+
+Wrong keys are limited to 20 per minute per IP by the `KEY_LIMITER`
+rate-limit binding in `wrangler.jsonc`. Password-protected pages are not
+affected by keys: they still need their password. A page cannot be both
+key-gated and password-protected (a browser could never open it); the CLI and
+the server refuse that pair.
+
+The first `keys` command needs `--api <url>`; after the server accepts the
+owner key, that host is recorded and used from then on. A project config or
+`OPEN_ARTIFACTS_URL` never chooses it. Every CLI request
+uses https (plain http only for localhost), never follows a redirect, and
+refuses a URL with a user name in it.
+
+The CLI never guesses which host a secret belongs to. A secret goes only to
+the host recorded for it when it was made, or, if none is recorded, to the
+host typed with `--api` on that command. Otherwise it refuses and says so.
+- A `createToken` (global or project config): the `apiUrl` in the same file.
+- `OPEN_ARTIFACTS_TOKEN` / `_API_KEY`: `--api`, else `OPEN_ARTIFACTS_URL`
+  (which must name the global config's host when one is set).
+- `--token`: only with `--api`.
+- The `sk_` login key, write tokens and channel tokens in
+  `.artifacts/credentials.json`: the host saved in `hosts` once that host
+  accepted them. **An old credentials.json (no `hosts`) needs `--api <host>`
+  once**; the host is saved only after the server answers with success.
+- The owner key: `~/.config/open-artifacts/owner-key-host`, written after the
+  first accepted `keys` call; the first call needs `--api <url>`.
+A recorded host always wins: `--api` cannot send that secret anywhere else.

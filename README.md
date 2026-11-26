@@ -152,6 +152,11 @@ Max content size 4 MiB.
   plaintext.
 - An open instance (no `CREATE_TOKEN`) lets anyone with the URL create pages.
   Set the secret for anything public-facing.
+- The CLI sends each secret only to the host it belongs to: `OPEN_ARTIFACTS_URL`
+  must name the same host as `~/.config/open-artifacts/config.json` unless
+  `--api <url>` is given on the command line.
+- Limit: an `OPEN_ARTIFACTS_TOKEN` / `_API_KEY` goes to `OPEN_ARTIFACTS_URL` (the CI
+  setup). The CLI reads no `.env` file, so only code already running in your shell can set both.
 
 ## Development
 

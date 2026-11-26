@@ -2434,7 +2434,7 @@ export function hostShell(options: HostShellOptions): string {
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(ogDescription)}">
 <meta name="twitter:image" content="${escapeHtml(ogImage)}">
-<style>${RESET_CSS}${TOAST_CSS}${COMMENTS_CSS}${liveEnabled || handoffEnabled ? DOCK_CSS : ""}${liveEnabled ? LIVE_CSS : ""}${handoffEnabled ? HANDOFF_CSS : ""}${ACCOUNT_CSS}${HOST_FRAME_CSS}</style>
+<style>${RESET_CSS}${TOAST_CSS}${COMMENTS_CSS}${liveEnabled || handoffEnabled ? DOCK_CSS : ""}${liveEnabled ? LIVE_CSS : ""}${handoffEnabled ? HANDOFF_CSS : ""}${ACCOUNT_CSS}${KEY_CHIP_CSS}${HOST_FRAME_CSS}</style>
 </head>
 <body>
 <div class="oa-toast-container" id="oa-toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -2458,6 +2458,7 @@ ${commentsDataScript(commentsList)}
 ${liveEnabled || handoffEnabled ? `<script nonce="${nonce}">${escapeInlineScript(DOCK_SCRIPT)}</script>` : ""}
 ${liveEnabled ? `<script nonce="${nonce}">${escapeInlineScript(LIVE_SCRIPT)}</script>` : ""}
 ${handoffEnabled ? `<script nonce="${nonce}">${escapeInlineScript(handoffScript(HANDOFF_SVGS))}</script>` : ""}
+<script nonce="${nonce}">${KEY_CHIP_SCRIPT}</script>
 </body>
 </html>
 `;
@@ -3397,6 +3398,33 @@ const FRAME_LINK_SCRIPT = `
 })();
 `;
 
+// Where an oa:open link from the frame goes. Shared by every page that hosts
+// a frame (viewer, password page, key page): own artifact pages (/a/<id>, any
+// ?v=) replace this tab; everything else opens in a new, unsandboxed tab.
+// Only http(s) is ever followed.
+const OPEN_FROM_FRAME = `
+function oaOpenFromFrame(href){
+  var u;try{u=new URL(href,location.href)}catch(x){return}
+  if(u.protocol!=="http:"&&u.protocol!=="https:")return;
+  if(u.origin===location.origin&&/^\\/a\\/[A-Za-z0-9]+$/.test(u.pathname)){location.assign(u.href);return}
+  window.open(u.href,"_blank","noopener,noreferrer");
+}`;
+
+// Key page: it has no full bridge, only link hand-off. Same window-identity
+// guard as the host bridge.
+const KEY_FRAME_LINKS_SCRIPT = `
+(function(){
+  var frame=document.getElementById("oa-frame");
+  if(!frame)return;
+  ${OPEN_FROM_FRAME}
+  window.addEventListener("message",function(e){
+    if(e.source!==frame.contentWindow)return;
+    var msg=e.data;
+    if(msg&&typeof msg==="object"&&msg.type==="oa:open"&&typeof msg.href==="string")oaOpenFromFrame(msg.href);
+  });
+})();
+`;
+
 // Host side: the privileged endpoint. Guards every message by window identity,
 // switches over a fixed allowlist, and only ever sends the frame non-sensitive
 // data (theme + a public comment list; never delete tokens). anchor:new and
@@ -3408,6 +3436,7 @@ function hostBridgeScript(artifactId: string): string {
   if(!frame)return;
   var ID=${jsonForInlineScript(artifactId)};
   window.__oaBridgeId=ID;
+  ${OPEN_FROM_FRAME}
   function post(msg){if(frame.contentWindow)frame.contentWindow.postMessage(msg,"*")}
   window.__oaToFrame=post;
   function theme(){return document.documentElement.getAttribute("data-theme")||"light"}
@@ -3448,12 +3477,7 @@ function hostBridgeScript(artifactId: string): string {
     }else if(msg.type==="oa:orphans"){
       if(typeof window.__oaOnOrphans==="function")window.__oaOnOrphans(msg);
     }else if(msg.type==="oa:open"&&typeof msg.href==="string"){
-      // Own artifact pages (/a/<id>, any ?v=) replace this tab; everything
-      // else opens in a new, unsandboxed tab. Only http(s) is ever followed.
-      var u;try{u=new URL(msg.href,location.href)}catch(x){return}
-      if(u.protocol!=="http:"&&u.protocol!=="https:")return;
-      if(u.origin===location.origin&&/^\\/a\\/[A-Za-z0-9]+$/.test(u.pathname)){location.assign(u.href);return}
-      window.open(u.href,"_blank","noopener,noreferrer");
+      oaOpenFromFrame(msg.href);
     }
   });
 })();
@@ -3952,57 +3976,60 @@ export interface UnlockShellOptions {
   visibility?: Visibility;
 }
 
-// The unlock page is itself a HOST PAGE (chrome + password form); the server
-// never holds plaintext, so it cannot serve /a/:id/frame for an encrypted
-// artifact. Instead this builds the same frameDocument() artifact frame as a
-// template string, decrypts client-side, splices the plaintext into the
-// template, and assigns the result to the frame's `srcdoc` — the encrypted
-// delivery path from architecture.md's "Delivery mechanism" table.
-export function unlockShell(options: UnlockShellOptions): string {
-  const {
-    title,
-    description,
-    favicon,
-    format,
-    url,
-    ogImage,
-    brand,
-    branded,
-    brandUrl,
-    artifactId,
-    comments,
-    envelope,
-    nonce,
-    versions,
-    currentVersion,
-    canManage = false,
-    visibility = "public",
-  } = options;
-  // The decrypted document renders inside a sandboxed iframe. The version
-  // picker would have no parent origin to navigate, so the inner template is
-  // built WITHOUT versions; the picker lives only in the unlock shell's own
-  // chrome (the parent page), which can navigate ?v= normally.
-  // stampCsp: true — a srcdoc'd document has no HTTP response of its own, so
-  // the CSP meta tag is the only thing re-asserting connect-src 'none' (R2)
-  // once the plaintext lands inside it. The nonce matches the parent CSP so
-  // the unlock script's client-side stamping of decrypted user <script> tags
-  // lets them run under the inherited nonce-only script-src.
-  const template = frameDocument({
-    format,
-    content: CONTENT_SLOT,
-    nonce,
-    stampCsp: true,
-  });
+// Access-key chip (src/keys.ts). When this browser holds a saved key, the
+// header slot shows "Key: <role or groups>" and a menu with "Forget key".
+// The key is read from localStorage on this (host) origin only and sent only
+// in the X-OA-Key header to same-origin /api/key. The artifact frame is an
+// opaque-origin sandbox and can reach neither.
+const KEY_CHIP_SCRIPT = `
+(function(){
+  var slot=document.getElementById('oa-account-slot');
+  if(!slot)return;
+  var KEY='oa-key';
+  function getKey(){try{return localStorage.getItem(KEY)}catch(e){return null}}
+  function forget(){try{localStorage.removeItem(KEY)}catch(e){}}
+  function sync(){if(window.__oaSyncHeaderOverflow)window.__oaSyncHeaderOverflow();}
+  function render(){
+    slot.textContent='';
+    var key=getKey();
+    if(!key){sync();return;}
+    var btn=document.createElement('button');btn.type='button';btn.id='oa-key-button';btn.className='oa-account-btn';
+    btn.setAttribute('aria-haspopup','menu');btn.setAttribute('aria-expanded','false');btn.setAttribute('aria-controls','oa-key-menu');
+    var name=document.createElement('span');name.className='oa-account-name';name.textContent='Key';
+    btn.appendChild(name);
+    var menu=document.createElement('div');menu.id='oa-key-menu';menu.className='oa-account-menu';menu.setAttribute('role','menu');menu.hidden=true;
+    var drop=document.createElement('button');drop.type='button';drop.setAttribute('role','menuitem');drop.textContent='Forget key';
+    drop.addEventListener('click',function(){forget();if(document.getElementById('oa-key-form'))location.reload();else render();});
+    menu.appendChild(drop);
+    function close(){menu.hidden=true;btn.setAttribute('aria-expanded','false');}
+    btn.addEventListener('click',function(e){e.stopPropagation();var open=menu.hidden;menu.hidden=!open;btn.setAttribute('aria-expanded',String(open));});
+    menu.addEventListener('keydown',function(e){if(e.key==='Escape'){e.stopPropagation();close();btn.focus();}});
+    btn.addEventListener('keydown',function(e){if(e.key==='Escape'&&!menu.hidden){e.stopPropagation();close();}});
+    document.addEventListener('click',close);
+    slot.appendChild(btn);slot.appendChild(menu);sync();
+    fetch('/api/key',{headers:{"x-oa-key":key},cache:'no-store'}).then(function(r){
+      if(r.status===401){name.textContent='Key: not valid';return null;}
+      return r.ok?r.json():null;
+    }).then(function(me){
+      if(!me)return;
+      name.textContent=me.role==='owner'?'Key: owner':'Key: '+(me.groups||[]).join(', ');
+    }).catch(function(){});
+  }
+  window.__oaKeyChip=render;
+  render();
+})();
+`;
 
-  const unlockScript = `
-const OA = {
-  envelope: ${jsonForInlineScript(envelope)},
-  format: ${jsonForInlineScript(format)},
-  template: ${jsonForInlineScript(template)},
-  slot: ${jsonForInlineScript(CONTENT_SLOT)},
-  nonce: ${jsonForInlineScript(nonce)},
-};
-function fromB64(s){return Uint8Array.from(atob(s),function(c){return c.charCodeAt(0)})}
+// Header panel (narrow screens): let the key chip's menu wrap under its button.
+const KEY_CHIP_CSS = `
+@media (max-width:52rem){.oa-header-panel .oa-account-slot{flex-wrap:wrap}.oa-header-panel .oa-account-menu{min-width:0}}
+`;
+
+// Client-side splicing of artifact content into a frameDocument() template,
+// shared by the password unlock shell and the access-key shell. Expects a
+// global OA = {format, template, slot, nonce}. spliceContent() returns the
+// srcdoc for the sandboxed frame.
+const SPLICE_SCRIPT = `
 function jsonEmbed(s){return JSON.stringify(s).replace(/</g,"\\\\u003c")}
 // React content is a JS bundle spliced into the frame inline script body, so a
 // literal script-closing sequence in it would prematurely end that block.
@@ -4066,6 +4093,67 @@ function stampNonce(html){
   }
   return out;
 }
+function spliceContent(content){
+  return OA.format==="markdown"
+    ? OA.template.split(JSON.stringify(OA.slot)).join(jsonEmbed(content))
+    : OA.format==="react"
+    ? OA.template.split(OA.slot).join(escScript(content))
+    : stampNonce(OA.template.split(OA.slot).join(content));
+}
+`;
+
+// The unlock page is itself a HOST PAGE (chrome + password form); the server
+// never holds plaintext, so it cannot serve /a/:id/frame for an encrypted
+// artifact. Instead this builds the same frameDocument() artifact frame as a
+// template string, decrypts client-side, splices the plaintext into the
+// template, and assigns the result to the frame's `srcdoc` — the encrypted
+// delivery path from architecture.md's "Delivery mechanism" table.
+export function unlockShell(options: UnlockShellOptions): string {
+  const {
+    title,
+    description,
+    favicon,
+    format,
+    url,
+    ogImage,
+    brand,
+    branded,
+    brandUrl,
+    artifactId,
+    comments,
+    envelope,
+    nonce,
+    versions,
+    currentVersion,
+    canManage = false,
+    visibility = "public",
+  } = options;
+  // The decrypted document renders inside a sandboxed iframe. The version
+  // picker would have no parent origin to navigate, so the inner template is
+  // built WITHOUT versions; the picker lives only in the unlock shell's own
+  // chrome (the parent page), which can navigate ?v= normally.
+  // stampCsp: true — a srcdoc'd document has no HTTP response of its own, so
+  // the CSP meta tag is the only thing re-asserting connect-src 'none' (R2)
+  // once the plaintext lands inside it. The nonce matches the parent CSP so
+  // the unlock script's client-side stamping of decrypted user <script> tags
+  // lets them run under the inherited nonce-only script-src.
+  const template = frameDocument({
+    format,
+    content: CONTENT_SLOT,
+    nonce,
+    stampCsp: true,
+  });
+
+  const unlockScript = `
+const OA = {
+  envelope: ${jsonForInlineScript(envelope)},
+  format: ${jsonForInlineScript(format)},
+  template: ${jsonForInlineScript(template)},
+  slot: ${jsonForInlineScript(CONTENT_SLOT)},
+  nonce: ${jsonForInlineScript(nonce)},
+};
+function fromB64(s){return Uint8Array.from(atob(s),function(c){return c.charCodeAt(0)})}
+${SPLICE_SCRIPT}
 async function decrypt(password){
   const baseKey=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveKey"]);
   const key=await crypto.subtle.deriveKey(
@@ -4086,11 +4174,7 @@ form.addEventListener("submit",async function(event){
   button.textContent="Unlocking\\u2026";
   try{
     const content=await decrypt(input.value);
-    const doc=OA.format==="markdown"
-      ? OA.template.split(JSON.stringify(OA.slot)).join(jsonEmbed(content))
-      : OA.format==="react"
-      ? OA.template.split(OA.slot).join(escScript(content))
-      : stampNonce(OA.template.split(OA.slot).join(content));
+    const doc=spliceContent(content);
     const frame=document.getElementById("oa-frame");
     frame.srcdoc=doc;
     frame.style.display="block";
@@ -4131,7 +4215,7 @@ input.focus();
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(ogDescription)}">
 <meta name="twitter:image" content="${escapeHtml(ogImage)}">
-<style>${RESET_CSS}${UNLOCK_CSS}${COMMENTS_CSS}</style>
+<style>${RESET_CSS}${UNLOCK_CSS}${COMMENTS_CSS}${ACCOUNT_CSS}${KEY_CHIP_CSS}</style>
 </head>
 <body>
 ${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, artifactId, openCommentsCount(commentsList), canManage, visibility, false)}
@@ -4159,6 +4243,7 @@ ${commentsDataScript(commentsList)}
 <script nonce="${nonce}">${escapeInlineScript(hostBridgeScript(artifactId))}</script>
 <script nonce="${nonce}">${VISIBILITY_SCRIPT}</script>
 <script nonce="${nonce}">${escapeInlineScript(HOST_UI_SCRIPT)}</script>
+<script nonce="${nonce}">${KEY_CHIP_SCRIPT}</script>
 </body>
 </html>
 `;
@@ -4268,17 +4353,133 @@ export function badVersionPage(
   });
 }
 
-export function signInToViewPage(
-  brand: Brand,
-  statusTheme?: StatusTheme,
-): string {
-  return statusPage({
-    title: "Sign in to view",
-    heading: "Sign in to view",
-    body: "This artifact is private. Sign in to check whether you have access.",
-    brand,
-    statusTheme,
-    linkHref: "/login",
-    linkText: "Sign in",
+export interface KeyShellOptions {
+  brand: Brand;
+  branded: boolean;
+  brandUrl?: string | null;
+  artifactId: string;
+  format: ArtifactFormat;
+  /** Raw ?v= value, passed through to /raw; null for the current version. */
+  version: string | null;
+  nonce: string;
+}
+
+// The page a browser gets for a key-gated artifact (visibility org/private).
+// A navigation cannot carry the X-OA-Key header, so this shell holds NO
+// artifact data — no title, description, comments or body. Its script uses
+// the key saved in localStorage (or the one typed into the form) to fetch
+// /raw with the header, then splices the body into the same sandboxed
+// srcdoc frame the password unlock shell uses.
+export function keyShell(options: KeyShellOptions): string {
+  const { brand, branded, brandUrl, artifactId, format, version, nonce } =
+    options;
+  const template = frameDocument({
+    format,
+    content: CONTENT_SLOT,
+    nonce,
+    stampCsp: true,
   });
+  const keyScript = `
+const OA = {
+  id: ${jsonForInlineScript(artifactId)},
+  v: ${jsonForInlineScript(version)},
+  format: ${jsonForInlineScript(format)},
+  template: ${jsonForInlineScript(template)},
+  slot: ${jsonForInlineScript(CONTENT_SLOT)},
+  nonce: ${jsonForInlineScript(nonce)},
+  brand: ${jsonForInlineScript(brand.name)},
+};
+${SPLICE_SCRIPT}
+const KEY="oa-key";
+function getKey(){try{return localStorage.getItem(KEY)}catch(e){return null}}
+function setKey(v){try{localStorage.setItem(KEY,v)}catch(e){}}
+const form=document.getElementById("oa-key-form");
+const input=document.getElementById("oa-key");
+const button=document.getElementById("oa-submit");
+const error=document.getElementById("oa-error");
+const MESSAGES={
+  denied:"That key does not open this page.",
+  limited:"Too many wrong keys. Wait a minute, then try again.",
+  password:"This page also has a password, which this view cannot open yet. Ask the owner for its link and password.",
+  error:"Could not reach the server. Try again."
+};
+async function tryKey(key){
+  const query=OA.v?"?v="+encodeURIComponent(OA.v):"";
+  const base="/api/artifacts/"+encodeURIComponent(OA.id);
+  const res=await fetch(base+"/raw"+query,{headers:{"x-oa-key":key},cache:"no-store"});
+  if(res.status===429)return "limited";
+  if(!res.ok)return "denied";
+  if((res.headers.get("content-type")||"").indexOf("application/json")===0)return "password";
+  const content=await res.text();
+  const frame=document.getElementById("oa-frame");
+  frame.srcdoc=spliceContent(content);
+  frame.style.display="block";
+  document.querySelector(".oa-unlock").style.display="none";
+  fetch(base,{headers:{"x-oa-key":key},cache:"no-store"}).then(function(r){return r.ok?r.json():null}).then(function(meta){
+    if(!meta)return;
+    document.title=meta.title+" \u00b7 "+OA.brand;
+    var text=document.querySelector(".oa-header-title-text");if(text)text.textContent=meta.title;
+    var fav=document.querySelector(".oa-header-fav");if(fav)fav.textContent=meta.favicon;
+    var holder=document.querySelector(".oa-header-title");if(holder)holder.setAttribute("title",meta.title);
+  }).catch(function(){});
+  return "ok";
+}
+form.addEventListener("submit",async function(event){
+  event.preventDefault();
+  error.textContent="";
+  const key=input.value.trim();
+  if(!key)return;
+  button.disabled=true;
+  button.textContent="Opening\u2026";
+  const result=await tryKey(key).catch(function(){return "error"});
+  if(result==="ok"){setKey(key);input.value="";if(window.__oaKeyChip)window.__oaKeyChip();return;}
+  error.textContent=MESSAGES[result];
+  button.disabled=false;
+  button.textContent="Open";
+  input.focus();
+  input.select();
+});
+(async function(){
+  const saved=getKey();
+  if(saved){
+    const result=await tryKey(saved).catch(function(){return "error"});
+    if(result==="ok")return;
+    error.textContent=result==="denied"?"The key saved in this browser does not open this page.":MESSAGES[result];
+  }
+  input.focus();
+})();
+`;
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Private page · ${escapeHtml(brand.name)}</title>
+<link rel="icon" href="${faviconDataUri("🔑")}">
+<style>${RESET_CSS}${UNLOCK_CSS}${ACCOUNT_CSS}${KEY_CHIP_CSS}</style>
+</head>
+<body>
+${headerHtml("🔑", "Private page", brand, branded, brandUrl)}
+<div class="oa-unlock">
+  <form class="oa-card" id="oa-key-form">
+    <div class="oa-emoji">🔑</div>
+    <h1>This page needs an access key</h1>
+    <p id="oa-help">Ask the owner for a key. It is saved in this browser, so you only type it once. Use “Forget key” in the header to remove it.</p>
+    <label class="oa-label" for="oa-key">Access key</label>
+    <input id="oa-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="oa-help oa-error" required>
+    <button id="oa-submit" type="submit">Open</button>
+    <div class="oa-error" id="oa-error" role="alert"></div>
+  </form>
+</div>
+<iframe id="oa-frame" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" title="Private page"></iframe>
+<script nonce="${nonce}">${keyScript}</script>
+<script nonce="${nonce}">${KEY_FRAME_LINKS_SCRIPT}</script>
+<script nonce="${nonce}">${THEME_SCRIPT}</script>
+<script nonce="${nonce}">${LAYOUT_SCRIPT}</script>
+<script nonce="${nonce}">${HEADER_SCRIPT}</script>
+<script nonce="${nonce}">${KEY_CHIP_SCRIPT}</script>
+</body>
+</html>
+`;
 }

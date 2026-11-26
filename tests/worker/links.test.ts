@@ -78,6 +78,22 @@ describe("links inside an artifact", () => {
     expect(html).toContain('msg.type==="oa:open"');
   });
 
+  it("the key page (PR 3 + PR 4 together) routes oa:open links, guarded by the frame window", async () => {
+    const id = await create({ visibility: "org", orgId: "team" });
+    const response = await exports.default.fetch(`${BASE}/a/${id}`);
+    expect(response.status).toBe(401);
+    const html = await response.text();
+    // The spliced frame template carries the frame-side link script...
+    expect(html).toContain('type:\\"oa:open\\"');
+    // ...and the key page listens for it, only from its own frame.
+    const listener = html.slice(html.indexOf("function oaOpenFromFrame"));
+    expect(listener).toContain("if(e.source!==frame.contentWindow)return;");
+    expect(listener).toContain('msg.type==="oa:open"');
+    expect(html).toContain(
+      'window.open(u.href,"_blank","noopener,noreferrer")',
+    );
+  });
+
   it("a trailing slash redirects to the artifact URL and keeps the query", async () => {
     const id = await create();
     const response = await exports.default.fetch(`${BASE}/a/${id}/?v=1`, {

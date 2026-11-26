@@ -114,6 +114,7 @@ interface CredentialsState {
   channels?: Record<string, string>;
   passwords?: Record<string, string>;
   namedPasswords?: Record<string, string>;
+  hosts?: Record<string, string>;
 }
 
 let server: Server;
@@ -527,6 +528,7 @@ function seedLegacyManifest(overrides: Record<string, unknown> = {}): void {
   });
   writeJson(join(projectDir, ".artifacts/credentials.json"), {
     tokens: { testid123456: `wt_${"x".repeat(43)}` },
+    hosts: { "token:testid123456": new URL(apiUrl).host },
   });
 }
 
@@ -2456,6 +2458,14 @@ describe("Recipe publishing", () => {
       requests[0].body.channel,
     );
     expect(manifest().artifacts).toHaveLength(1);
+    // Round 2: the channel token and the write token are saved with the host
+    // they were made for.
+    expect(credentials().hosts?.["channel:release-map"]).toBe(
+      new URL(apiUrl).host,
+    );
+    expect(credentials().hosts?.["token:testid123456"]).toBe(
+      new URL(apiUrl).host,
+    );
   });
 
   it("does not write Manifest state when publication fails", async () => {
@@ -3104,6 +3114,7 @@ describe("credentials read-modify-write is re-read across the network", () => {
     writeJson(join(projectDir, ".artifacts/credentials.json"), {
       tokens: { testid123456: `wt_${"x".repeat(43)}` },
       passwords: { testid123456: password },
+      hosts: { "token:testid123456": new URL(apiUrl).host },
     });
     nextRaw = {
       contentType: "application/json",
@@ -3138,7 +3149,7 @@ describe("auth token precedence", () => {
     const { recipePath } = writeRecipe();
     const sk = `sk_${"a".repeat(40)}`;
     const override = `sk_${"c".repeat(40)}`;
-    await run(["create", recipePath, "--token", override], {
+    await run(["create", recipePath, "--token", override, "--api", apiUrl], {
       env: { OPEN_ARTIFACTS_API_KEY: sk },
     });
     expect(requests[0].auth).toBe(`Bearer ${override}`);
@@ -3148,6 +3159,7 @@ describe("auth token precedence", () => {
     const { recipePath } = writeRecipe();
     writeJson(join(projectDir, ".artifacts/credentials.json"), {
       apiKey: `sk_${"d".repeat(40)}`,
+      hosts: { apiKey: new URL(apiUrl).host },
     });
     writeJson(join(projectDir, ".artifacts/config.json"), {
       apiUrl,
@@ -3162,6 +3174,7 @@ describe("auth token precedence", () => {
     const { recipePath } = writeRecipe();
     writeJson(join(projectDir, ".artifacts/credentials.json"), {
       apiKey: `sk_${"d".repeat(40)}`,
+      hosts: { apiKey: new URL(apiUrl).host },
     });
     writeJson(join(projectDir, ".artifacts/config.json"), {
       apiUrl,
@@ -3177,6 +3190,7 @@ describe("auth token precedence", () => {
     const { recipePath } = writeRecipe();
     writeJson(join(projectDir, ".artifacts/credentials.json"), {
       apiKey: `sk_${"d".repeat(40)}`,
+      hosts: { apiKey: new URL(apiUrl).host },
     });
     writeJson(join(projectDir, ".artifacts/config.json"), { apiUrl });
     await run(["create", recipePath], {
@@ -3236,6 +3250,47 @@ describe("create visibility and org metadata", () => {
     expect(manifest().artifacts[0].visibility).toBe("private");
   });
 
+  it("update refuses a password version of a gated page before uploading", async () => {
+    const plain = writeRecipe("gated-plain", { local: true });
+    await run([
+      "create",
+      plain.recipePath,
+      "--visibility",
+      "org",
+      "--org",
+      "team",
+    ]);
+    expect(requests).toHaveLength(1);
+    const locked = writeRecipe("gated-locked", {
+      local: true,
+      encrypted: true,
+    });
+    const result = await run(["update", "testid123456", locked.recipePath], {
+      env: { OPEN_ARTIFACTS_PASSWORD_REPORT_PASSWORD: "correct horse" },
+      expectFailure: true,
+    });
+    expect(result.stderr).toContain("both an access-key gate");
+    expect(requests).toHaveLength(1);
+  });
+
+  it("refuses a key gate together with a password before uploading", async () => {
+    for (const visibility of ["org", "private"]) {
+      const { recipePath } = writeRecipe(`gated-${visibility}`, {
+        local: true,
+        encrypted: true,
+      });
+      const result = await run(
+        ["create", recipePath, "--visibility", visibility, "--org", "team"],
+        {
+          env: { OPEN_ARTIFACTS_PASSWORD_REPORT_PASSWORD: "correct horse" },
+          expectFailure: true,
+        },
+      );
+      expect(result.stderr).toContain("both an access-key gate");
+    }
+    expect(requests).toHaveLength(0);
+  });
+
   it("sends visibility and org from flags and stores them in the manifest", async () => {
     const { recipePath } = writeRecipe();
     await run([
@@ -3247,6 +3302,8 @@ describe("create visibility and org metadata", () => {
       "org-acme",
       "--token",
       `sk_${"k".repeat(40)}`,
+      "--api",
+      apiUrl,
     ]);
     expect(requests[0].body).toMatchObject({
       visibility: "org",
@@ -3655,6 +3712,7 @@ describe("CLI SaaS login", () => {
     const sk = `sk_${"w".repeat(40)}`;
     writeJson(join(projectDir, ".artifacts/credentials.json"), {
       apiKey: sk,
+      hosts: { apiKey: new URL(apiUrl).host },
     });
     writeJson(join(projectDir, ".artifacts/config.json"), {
       apiUrl,
