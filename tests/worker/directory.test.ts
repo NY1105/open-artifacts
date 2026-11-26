@@ -86,9 +86,9 @@ beforeAll(async () => {
   });
 });
 
-describe("directory page", () => {
+describe("list page at /a/", () => {
   it("serves an empty shell with only the key box, nothing inlined", async () => {
-    const res = await call("/directory");
+    const res = await call("/a/");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-security-policy")).toContain(
       "connect-src 'self'",
@@ -99,20 +99,20 @@ describe("directory page", () => {
     expect(html).not.toContain("Dir public page");
     expect(html).not.toContain("Dir team page");
     // Even with a key header the shell stays the same (the list is fetched).
-    expect(await (await call("/directory", OWNER)).text()).not.toContain(
+    expect(await (await call("/a/", OWNER)).text()).not.toContain(
       "Dir team page",
     );
   });
 });
 
-describe("/api/directory", () => {
+describe("GET /api/artifacts", () => {
   it("answers 401 without a key or with a wrong key", async () => {
-    expect((await call("/api/directory")).status).toBe(401);
-    expect((await call("/api/directory", rand("wrong"))).status).toBe(401);
+    expect((await call("/api/artifacts")).status).toBe(401);
+    expect((await call("/api/artifacts", rand("wrong"))).status).toBe(401);
   });
 
   it("a group key lists only its group's pages", async () => {
-    const res = await call("/api/directory", TEAM);
+    const res = await call("/api/artifacts", TEAM);
     expect(res.status).toBe(200);
     const { artifacts } = (await res.json()) as { artifacts: Row[] };
     const listed = artifacts.map((a) => a.id);
@@ -123,7 +123,7 @@ describe("/api/directory", () => {
 
   it("the owner key lists everything with the row fields", async () => {
     const { artifacts } = (await (
-      await call("/api/directory", OWNER)
+      await call("/api/artifacts", OWNER)
     ).json()) as { artifacts: Row[] };
     const byId = new Map(artifacts.map((a) => [a.id, a]));
     for (const id of Object.values(ids)) expect(byId.has(id), id).toBe(true);
@@ -149,7 +149,7 @@ describe("/api/directory", () => {
 
   it("never echoes the key", async () => {
     for (const key of [OWNER, TEAM]) {
-      const text = await (await call("/api/directory", key)).text();
+      const text = await (await call("/api/artifacts", key)).text();
       expect(text).not.toContain(key);
     }
   });
@@ -158,7 +158,7 @@ describe("/api/directory", () => {
 // Keep last: it adds 1000 rows straight into D1.
 describe("a directory longer than the cap", () => {
   it("says the list was cut instead of hiding it", async () => {
-    const before = (await (await call("/api/directory", OWNER)).json()) as {
+    const before = (await (await call("/api/artifacts", OWNER)).json()) as {
       cut: boolean;
     };
     expect(before.cut).toBe(false);
@@ -182,7 +182,7 @@ describe("a directory longer than the cap", () => {
       ),
     );
 
-    const after = (await (await call("/api/directory", OWNER)).json()) as {
+    const after = (await (await call("/api/artifacts", OWNER)).json()) as {
       artifacts: Row[];
       cut: boolean;
       cap: number;
@@ -190,7 +190,40 @@ describe("a directory longer than the cap", () => {
     expect(after.cut).toBe(true);
     expect(after.cap).toBe(1000);
     expect(after.artifacts).toHaveLength(1000);
-    const html = await (await call("/directory")).text();
+    const html = await (await call("/a/")).text();
     expect(html).toContain("list cut at");
+  });
+});
+
+describe("routes follow resources", () => {
+  it("/ and /a go to the list at /a/, and carry no key", async () => {
+    const root = await call("/", OWNER);
+    expect(root.status).toBe(302);
+    expect(root.headers.get("location")).toBe("/a/");
+    const bare = await call("/a", OWNER);
+    expect(bare.status).toBe(308);
+    expect(bare.headers.get("location")).toBe("/a/");
+    for (const res of [root, bare]) {
+      expect(res.headers.get("location")).not.toContain(OWNER);
+    }
+  });
+
+  it("the doc page moved to /docs", async () => {
+    const res = await call("/docs");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(await res.text()).toContain("Open Artifacts");
+  });
+
+  it("the old /directory and /api/directory paths are gone", async () => {
+    expect((await call("/directory")).status).toBe(404);
+    expect((await call("/directory", OWNER)).status).toBe(404);
+    expect((await call("/api/directory", OWNER)).status).toBe(404);
+  });
+
+  it("an existing /a/{id} page still opens", async () => {
+    const res = await call(`/a/${ids.public}`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("Dir public page");
   });
 });

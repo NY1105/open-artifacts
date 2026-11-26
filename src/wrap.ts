@@ -4434,7 +4434,7 @@ const DIRECTORY_SCRIPT = `
     empty.hidden=shown>0;
   }
   async function load(key){
-    var res=await fetch("/api/directory",{headers:{"x-oa-key":key},cache:"no-store"});
+    var res=await fetch("/api/artifacts",{headers:{"x-oa-key":key},cache:"no-store"});
     if(res.status===429)return "limited";
     if(!res.ok)return "denied";
     var body=await res.json();
@@ -4474,8 +4474,8 @@ export interface DirectoryPageOptions {
   nonce: string;
 }
 
-// GET /directory. The HTML never holds a row: without a valid saved key it
-// shows only the key box; with one, its script fetches /api/directory with
+// GET /a/. The HTML never holds a row: without a valid saved key it
+// shows only the key box; with one, its script fetches /api/artifacts with
 // the X-OA-Key header and renders the rows client-side (textContent only).
 export function directoryPage(options: DirectoryPageOptions): string {
   const { brand, branded, brandUrl, nonce } = options;

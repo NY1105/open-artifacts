@@ -129,8 +129,14 @@ export function createApp(
   app.route("/api", handoffApi);
   app.route("/api", api);
 
-  app.get("/", async (c) => {
-    const asset = await c.env.ASSETS.fetch(c.req.raw);
+  // The root opens the artifact list; the doc page lives at /docs.
+  app.get("/", (c) => c.redirect("/a/", 302));
+
+  app.get("/docs", async (c) => {
+    // The doc is public/index.html, which the asset server serves at "/".
+    const asset = await c.env.ASSETS.fetch(
+      new Request(new URL("/", c.req.url), c.req.raw),
+    );
     if (!hasBrandConfig(c.env)) return asset;
     if (!(asset.headers.get("content-type") ?? "").includes("text/html"))
       return asset;
@@ -428,8 +434,10 @@ export function createApp(
     });
   });
 
-  // Directory of artifacts (rows come from /api/directory with a key).
-  app.get("/directory", (c) => {
+  // The artifact list lives at its collection path. Rows come from
+  // GET /api/artifacts with a key; the HTML never holds one.
+  app.get("/a", (c) => c.redirect("/a/", 308));
+  app.get("/a/", (c) => {
     const nonce = generateNonce();
     return new Response(
       directoryPage({

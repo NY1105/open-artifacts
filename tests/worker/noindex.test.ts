@@ -24,6 +24,8 @@ describe("instance is not indexable by search engines", () => {
 
     for (const path of [
       "/",
+      "/a/",
+      "/docs",
       "/install.md",
       "/robots.txt",
       "/health",
