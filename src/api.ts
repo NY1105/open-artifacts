@@ -7,6 +7,7 @@ import {
   MAX_COMMENT_BODY_BYTES,
   validateComment,
   validateCreate,
+  validateOwnerWrap,
   validateUpdate,
 } from "./domain";
 import { broadcastVersionIfLive } from "./live-api";
@@ -459,6 +460,9 @@ api.get("/artifacts/:id/raw", async (c) => {
         iterations: content.encrypted.iterations,
         salt: content.encrypted.salt,
         iv: content.encrypted.iv,
+        ...(content.encrypted.ownerWrap
+          ? { ownerWrap: content.encrypted.ownerWrap }
+          : {}),
         ciphertext: content.body,
       }),
       { headers },
@@ -680,6 +684,26 @@ api.patch("/artifacts/:id", async (c) => {
     body = await c.req.json<Record<string, unknown>>();
   } catch {
     return c.json({ error: "request body must be JSON" }, 400);
+  }
+
+  // { ownerWrap, version }: add the owner's copy of the page key to one
+  // encrypted version (the CLI's one-time wrap command). Ciphertext only.
+  if (body.ownerWrap !== undefined) {
+    const wrap = validateOwnerWrap(body.ownerWrap);
+    if (!wrap.ok) return c.json({ error: wrap.error }, 400);
+    const version = body.version;
+    if (
+      typeof version !== "number" ||
+      !Number.isInteger(version) ||
+      version < 1 ||
+      version > record.currentVersion
+    ) {
+      return c.json({ error: "version must be an existing version" }, 400);
+    }
+    if (!(await store.setOwnerWrap(id, version, wrap.value))) {
+      return c.json({ error: "that version is not password-protected" }, 400);
+    }
+    return c.json({ id, version, ownerWrap: true });
   }
 
   const v = validateVisibility(body.visibility);

@@ -41,10 +41,32 @@ Feature: Access keys (always-on master keys by group)
   Scenario: Keys never write
     Then PUT and DELETE on an artifact with any access key are refused
 
-  Scenario: Password pages are not touched
-    Given a password-protected page
-    When the owner key is presented
-    Then the page still asks for its password and the server still has only ciphertext
+  Scenario: The owner key opens password pages
+    Given a password page published from a machine that holds the owner key
+    When a browser with the saved owner key opens it
+    Then it opens without the password, decrypted in the browser
+    And a viewer key, or no key, still gets the password box
+    And the server still holds only ciphertext (the envelope and ownerWrap)
+
+  Scenario: Old password pages get the owner's copy once
+    When the owner runs "artifact.mjs keys wrap-passwords --credentials <file> --apply"
+    Then each page whose saved password decrypts it gets an ownerWrap
+    And the output holds only page ids and counts, never a password or key
+    And without --apply nothing is written
+
+  Scenario: One key record for every key
+    Then every key is a record with a hash, role, scope, label, created, expires and revoked
+    And the roles are "owner" and "viewer"; "admin" and "editor" are refused for now
+    And a viewer key's scope is all pages, a list of groups, or a list of page ids
+    And an expired or revoked key gets 401
+    And keys made before this change keep working as group keys
+
+  Scenario: The owner secret until an owner record exists
+    Given OWNER_KEY_SHA256 is set and no owner record exists
+    Then the secret's key is the owner
+    When the owner runs "artifact.mjs keys owner-migrate"
+    Then the same key keeps working from its record
+    And the secret alone is refused from then on
 
   Scenario: Wrong keys are rate limited
     When one address sends too many wrong keys

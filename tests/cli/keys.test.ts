@@ -230,7 +230,8 @@ describe("artifact.mjs keys", () => {
     });
     expect(seen[0].body).toEqual({
       label: "Anna",
-      groups: ["team", "client-a"],
+      role: "viewer",
+      scope: { groups: ["team", "client-a"] },
       keyHash: sha(value),
     });
     expect(out.stdout + out.stderr).not.toContain(value);

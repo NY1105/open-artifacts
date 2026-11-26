@@ -4012,7 +4012,8 @@ const KEY_CHIP_SCRIPT = `
       return r.ok?r.json():null;
     }).then(function(me){
       if(!me)return;
-      name.textContent=me.role==='owner'?'Key: owner':'Key: '+(me.groups||[]).join(', ');
+      var s=me.scope||{};
+      name.textContent=me.role==='owner'?'Key: owner':s.all?'Key: all pages':s.pages?'Key: '+s.pages.length+(s.pages.length===1?' page':' pages'):'Key: '+(me.groups||[]).join(', ');
     }).catch(function(){});
   }
   window.__oaKeyChip=render;
@@ -4163,22 +4164,45 @@ async function decrypt(password){
     {name:"AES-GCM",iv:fromB64(OA.envelope.iv)},key,fromB64(OA.envelope.ciphertext));
   return new TextDecoder().decode(plain);
 }
+// Owner unlock: the envelope's ownerWrap holds the page key, encrypted with a
+// key derived (HKDF) from the owner key. The saved key never leaves this
+// origin's localStorage here; any other key fails to decrypt and the
+// password box stays.
+async function ownerDecrypt(){
+  const w=OA.envelope.ownerWrap;
+  let saved=null;
+  try{saved=localStorage.getItem("oa-key")}catch(e){}
+  if(!w||!saved)return null;
+  const te=new TextEncoder();
+  const ikm=await crypto.subtle.importKey("raw",te.encode(saved),"HKDF",false,["deriveKey"]);
+  const wrapKey=await crypto.subtle.deriveKey(
+    {name:"HKDF",hash:"SHA-256",salt:te.encode("open-artifacts"),info:te.encode("oa-owner-wrap-v1")},
+    ikm,{name:"AES-GCM",length:256},false,["decrypt"]);
+  const raw=await crypto.subtle.decrypt(
+    {name:"AES-GCM",iv:fromB64(w.iv),additionalData:te.encode(OA.envelope.salt)},wrapKey,fromB64(w.key));
+  const key=await crypto.subtle.importKey("raw",raw,"AES-GCM",false,["decrypt"]);
+  const plain=await crypto.subtle.decrypt(
+    {name:"AES-GCM",iv:fromB64(OA.envelope.iv)},key,fromB64(OA.envelope.ciphertext));
+  return new TextDecoder().decode(plain);
+}
+function show(content){
+  const frame=document.getElementById("oa-frame");
+  frame.srcdoc=spliceContent(content);
+  frame.style.display="block";
+  document.querySelector(".oa-unlock").style.display="none";
+}
 const form=document.getElementById("oa-form");
 const input=document.getElementById("oa-password");
 const button=document.getElementById("oa-submit");
 const error=document.getElementById("oa-error");
+ownerDecrypt().then(function(content){if(content!==null)show(content)}).catch(function(){});
 form.addEventListener("submit",async function(event){
   event.preventDefault();
   error.textContent="";
   button.disabled=true;
   button.textContent="Unlocking\\u2026";
   try{
-    const content=await decrypt(input.value);
-    const doc=spliceContent(content);
-    const frame=document.getElementById("oa-frame");
-    frame.srcdoc=doc;
-    frame.style.display="block";
-    document.querySelector(".oa-unlock").style.display="none";
+    show(await decrypt(input.value));
   }catch(e){
     error.textContent="That password didn\u2019t work \u2014 try again.";
     button.disabled=false;

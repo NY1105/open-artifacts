@@ -9,6 +9,7 @@ import type {
   EncryptionParams,
   HandoffCreateInput,
   HandoffMeta,
+  OwnerWrap,
   UpdateInput,
   VersionMeta,
 } from "./domain";
@@ -23,13 +24,33 @@ export interface ArtifactRecord extends ArtifactMeta {
   visibility: Visibility;
 }
 
+// One record format for every key. role: "owner" | "viewer" today; the
+// column is free text so later roles need no migration (the API refuses them
+// until they are defined). scope: which pages a viewer key opens.
+export type KeyRole = "owner" | "viewer";
+export type KeyScope =
+  | { all: true }
+  | { groups: string[] }
+  | { pages: string[] };
+
 export interface AccessKeyMeta {
   id: string;
   label: string;
-  role: "viewer";
+  role: KeyRole;
+  scope: KeyScope;
+  // The groups of a { groups } scope, else []. Kept for older CLIs and the chip.
   groups: string[];
   createdAt: string;
+  expiresAt: string | null;
   revokedAt: string | null;
+}
+
+export interface NewAccessKey {
+  label: string;
+  role: KeyRole;
+  scope: KeyScope;
+  keyHash: string;
+  expiresAt: string | null;
 }
 
 export interface StoredContent {
@@ -76,13 +97,13 @@ export interface ArtifactStore {
   ): Promise<void>;
 
   // Access keys (src/keys.ts). Only the SHA-256 of a key is stored.
-  addAccessKey(input: {
-    label: string;
-    groups: string[];
-    keyHash: string;
-  }): Promise<AccessKeyMeta>;
+  addAccessKey(input: NewAccessKey): Promise<AccessKeyMeta>;
   listAccessKeys(): Promise<AccessKeyMeta[]>;
+  // Active only: not revoked and not expired.
   findAccessKey(keyHash: string): Promise<AccessKeyMeta | null>;
+  hasActiveOwnerKey(): Promise<boolean>;
+  // Adds the owner's copy of the page key to one encrypted version.
+  setOwnerWrap(id: string, version: number, wrap: OwnerWrap): Promise<boolean>;
   revokeAccessKey(id: string): Promise<boolean>;
   listComments(artifactId: string): Promise<CommentMeta[]>;
   addComment(
@@ -201,7 +222,10 @@ const SCHEMA = [
     groups TEXT NOT NULL,
     key_hash TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL,
-    revoked_at TEXT
+    revoked_at TEXT,
+    role TEXT NOT NULL DEFAULT 'viewer',
+    scope TEXT,
+    expires_at TEXT
   )`,
 ];
 
@@ -230,6 +254,11 @@ const MIGRATIONS = [
   `ALTER TABLE comments ADD COLUMN delete_token_hash TEXT`,
   // Soft "done" / resolved flag — open toggle for all viewers (not delete).
   `ALTER TABLE comments ADD COLUMN done INTEGER NOT NULL DEFAULT 0`,
+  // One key record format: role, scope, expiry. Old rows read role "viewer"
+  // and a NULL scope, which means { groups: <groups column> }.
+  `ALTER TABLE access_keys ADD COLUMN role TEXT NOT NULL DEFAULT 'viewer'`,
+  `ALTER TABLE access_keys ADD COLUMN scope TEXT`,
+  `ALTER TABLE access_keys ADD COLUMN expires_at TEXT`,
   // Feedback channel removed: drop its table/index and the artifacts.project_ref
   // column it fed. IF EXISTS makes the table/index drops idempotent no-ops; the
   // column drop throws "no such column" once gone and on fresh DBs, which the
@@ -282,7 +311,10 @@ const MIGRATIONS = [
     groups TEXT NOT NULL,
     key_hash TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL,
-    revoked_at TEXT
+    revoked_at TEXT,
+    role TEXT NOT NULL DEFAULT 'viewer',
+    scope TEXT,
+    expires_at TEXT
   )`,
 ];
 
@@ -422,16 +454,31 @@ interface AccessKeyRow {
   groups: string;
   created_at: string;
   revoked_at: string | null;
+  role: string;
+  scope: string | null;
+  expires_at: string | null;
 }
 
-const toAccessKey = (row: AccessKeyRow): AccessKeyMeta => ({
-  id: row.id,
-  label: row.label,
-  role: "viewer",
-  groups: JSON.parse(row.groups) as string[],
-  createdAt: row.created_at,
-  revokedAt: row.revoked_at,
-});
+const KEY_COLUMNS =
+  "id, label, groups, created_at, revoked_at, role, scope, expires_at";
+
+const toAccessKey = (row: AccessKeyRow): AccessKeyMeta => {
+  const scope: KeyScope =
+    row.scope === null
+      ? { groups: JSON.parse(row.groups) as string[] }
+      : (JSON.parse(row.scope) as KeyScope);
+  return {
+    id: row.id,
+    label: row.label,
+    // ponytail: an unknown role reads as viewer with its scope, never owner.
+    role: row.role === "owner" ? "owner" : "viewer",
+    scope,
+    groups: "groups" in scope ? scope.groups : [],
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    revokedAt: row.revoked_at,
+  };
+};
 
 const defaultOwnership = (): OwnershipGrant => ({
   ownerId: "",
@@ -473,6 +520,7 @@ function contentObjectBody(
     iterations: encrypted.iterations,
     salt: encrypted.salt,
     iv: encrypted.iv,
+    ...(encrypted.ownerWrap ? { ownerWrap: encrypted.ownerWrap } : {}),
     ciphertext: content,
   };
   return JSON.stringify(envelope);
@@ -645,6 +693,7 @@ export class D1R2Store implements ArtifactStore {
           salt: envelope.salt,
           iv: envelope.iv,
           iterations: envelope.iterations,
+          ...(envelope.ownerWrap ? { ownerWrap: envelope.ownerWrap } : {}),
         },
       };
     }
@@ -880,23 +929,21 @@ export class D1R2Store implements ArtifactStore {
     await statement.run();
   }
 
-  async addAccessKey(input: {
-    label: string;
-    groups: string[];
-    keyHash: string;
-  }): Promise<AccessKeyMeta> {
+  async addAccessKey(input: NewAccessKey): Promise<AccessKeyMeta> {
     await ensureSchema(this.db);
     const meta: AccessKeyMeta = {
       id: generateId(),
       label: input.label,
-      role: "viewer",
-      groups: input.groups,
+      role: input.role,
+      scope: input.scope,
+      groups: "groups" in input.scope ? input.scope.groups : [],
       createdAt: new Date().toISOString(),
+      expiresAt: input.expiresAt,
       revokedAt: null,
     };
     await this.db
       .prepare(
-        "INSERT INTO access_keys (id, label, groups, key_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO access_keys (id, label, groups, key_hash, created_at, role, scope, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .bind(
         meta.id,
@@ -904,6 +951,9 @@ export class D1R2Store implements ArtifactStore {
         JSON.stringify(meta.groups),
         input.keyHash,
         meta.createdAt,
+        meta.role,
+        JSON.stringify(meta.scope),
+        meta.expiresAt,
       )
       .run();
     return meta;
@@ -912,9 +962,7 @@ export class D1R2Store implements ArtifactStore {
   async listAccessKeys(): Promise<AccessKeyMeta[]> {
     await ensureSchema(this.db);
     const { results } = await this.db
-      .prepare(
-        "SELECT id, label, groups, created_at, revoked_at FROM access_keys ORDER BY created_at, id",
-      )
+      .prepare(`SELECT ${KEY_COLUMNS} FROM access_keys ORDER BY created_at, id`)
       .all<AccessKeyRow>();
     return results.map(toAccessKey);
   }
@@ -924,11 +972,40 @@ export class D1R2Store implements ArtifactStore {
     // Read on every request, no cache: a revoked key fails on the next call.
     const row = await this.db
       .prepare(
-        "SELECT id, label, groups, created_at, revoked_at FROM access_keys WHERE key_hash = ? AND revoked_at IS NULL",
+        `SELECT ${KEY_COLUMNS} FROM access_keys WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`,
       )
-      .bind(keyHash)
+      .bind(keyHash, new Date().toISOString())
       .first<AccessKeyRow>();
     return row ? toAccessKey(row) : null;
+  }
+
+  async hasActiveOwnerKey(): Promise<boolean> {
+    await ensureSchema(this.db);
+    const row = await this.db
+      .prepare(
+        "SELECT 1 AS one FROM access_keys WHERE role = 'owner' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) LIMIT 1",
+      )
+      .bind(new Date().toISOString())
+      .first();
+    return row !== null;
+  }
+
+  async setOwnerWrap(
+    id: string,
+    version: number,
+    wrap: OwnerWrap,
+  ): Promise<boolean> {
+    const object = await this.bucket.get(contentKey(id, version));
+    if (object === null || object.customMetadata?.encrypted !== "1") {
+      return false;
+    }
+    const envelope = JSON.parse(await object.text()) as Envelope;
+    envelope.ownerWrap = wrap;
+    await this.bucket.put(contentKey(id, version), JSON.stringify(envelope), {
+      httpMetadata: object.httpMetadata,
+      customMetadata: object.customMetadata,
+    });
+    return true;
   }
 
   async revokeAccessKey(id: string): Promise<boolean> {

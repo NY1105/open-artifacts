@@ -1,0 +1,61 @@
+import { webcrypto } from "node:crypto";
+import { runInNewContext } from "node:vm";
+
+// Runs the password page's own ownerDecrypt() (src/wrap.ts unlockShell) under
+// Node, so tests prove the CLI's ownerWrap opens in the real viewer code.
+// The path is a variable so the CLI typecheck does not follow into Worker code.
+const WRAP = "../../src/wrap.ts";
+
+type Envelope = {
+  salt: string;
+  iv: string;
+  iterations: number;
+  ciphertext: string;
+  ownerWrap?: { iv: string; key: string };
+};
+
+export async function viewerOwnerDecrypt(
+  envelope: Envelope,
+  savedKey: string | null,
+): Promise<string | null> {
+  const wrap = (await import(WRAP)) as {
+    unlockShell: (options: Record<string, unknown>) => string;
+  };
+  const html = wrap.unlockShell({
+    title: "T",
+    description: "",
+    favicon: "🔒",
+    format: "html",
+    url: "http://x.test/a/A",
+    ogImage: "http://x.test/og/A",
+    brand: { name: "Open Artifacts", wordmark: "OPEN ARTIFACTS", tagline: "t" },
+    branded: false,
+    brandUrl: null,
+    artifactId: "AAAAAAAAAAAA",
+    comments: [],
+    envelope,
+    nonce: "bm9uY2U=",
+    versions: [],
+    currentVersion: 1,
+    canManage: false,
+    visibility: "public",
+  });
+  const oa = html.match(/const OA = \{[\s\S]*?\n\};/)?.[0];
+  const fromB64 = html.match(/function fromB64\(s\)\{[^\n]*\}/)?.[0];
+  const owner = html.match(
+    /async function ownerDecrypt\(\)\{[\s\S]*?\n\}/,
+  )?.[0];
+  if (!oa || !fromB64 || !owner) throw new Error("unlock script not found");
+  const context = {
+    crypto: webcrypto,
+    TextEncoder,
+    TextDecoder,
+    Uint8Array,
+    atob,
+    localStorage: { getItem: () => savedKey },
+  };
+  return runInNewContext(
+    `${oa}\n${fromB64}\n${owner}\nownerDecrypt()`,
+    context,
+  ) as Promise<string | null>;
+}
