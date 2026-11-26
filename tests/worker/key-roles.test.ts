@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/api";
 import { createApp } from "../../src/app";
 import { defaultAuthorizer } from "../../src/authorizer";
-import { keyAuthorizer } from "../../src/keys";
+import { keyAuthorizer, ownerHeaderKey } from "../../src/keys";
 import { sha256Hex } from "../../src/tokens";
 
 // tests/features/keys.feature — "One key record for every key".
@@ -306,33 +306,92 @@ describe("password pages and ownerWrap", () => {
 
 // Keep last: it changes who the owner is for this file's database.
 describe("owner records and the OWNER_KEY_SHA256 secret", () => {
-  it("the secret is the owner until an owner record exists, then it is refused", async () => {
+  it("derives the header key the same way as the CLI and the browser", async () => {
+    // Test vector, also pinned in tests/cli/owner-wrap.test.ts.
+    expect(await ownerHeaderKey("oak_test_vector")).toBe(
+      "oah_21J10HREULhqKbrWNVt6_HxErfSSY449G_PuBHzB8oA",
+    );
+  });
+
+  it("an owner key cannot expire", async () => {
+    const res = await call(
+      "/api/keys",
+      OWNER,
+      json({
+        label: "x",
+        role: "owner",
+        keyHash: await sha256Hex(await ownerHeaderKey(OWNER)),
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe(
+      "an owner key cannot expire",
+    );
+  });
+
+  it("while the secret is the only owner, a different owner key is refused", async () => {
+    const res = await addKey(OWNER2, { role: "owner" });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toContain(
+      "keys owner-migrate",
+    );
+    // The secret's own raw hash is not the record either: records hold the header key.
+    const raw = await call(
+      "/api/keys",
+      OWNER,
+      json({ label: "x", role: "owner", keyHash: await sha256Hex(OWNER) }),
+    );
+    expect(raw.status).toBe(400);
+    // Nothing changed: the owner key still works.
     expect((await call("/api/key", OWNER)).status).toBe(200);
-    const res = await addKey(OWNER2, {
-      role: "owner",
-      scope: { groups: ["ignored"] },
-    });
+  });
+
+  it("owner-migrate: the header key takes over, then the raw key and the secret are refused", async () => {
+    const header = await ownerHeaderKey(OWNER);
+    // Before: the header key is unknown, the raw key works by the secret.
+    expect((await call("/api/key", header)).status).toBe(401);
+    const res = await call(
+      "/api/keys",
+      OWNER,
+      json({ label: "owner", role: "owner", keyHash: await sha256Hex(header) }),
+    );
     expect(res.status).toBe(201);
     expect(await res.json()).toMatchObject({
       role: "owner",
       scope: { all: true },
     });
-    expect((await call("/api/key", OWNER)).status).toBe(401);
-    expect(await (await call("/api/key", OWNER2)).json()).toEqual({
+    expect(await (await call("/api/key", header)).json()).toEqual({
       role: "owner",
     });
-    expect(await opens(ids.private, OWNER2)).toBe(true);
-    // owner-migrate: a record with the secret's own hash keeps that key working.
-    const same = await call(
+    expect(await opens(ids.private, header)).toBe(true);
+    expect((await call("/api/key", OWNER)).status).toBe(401);
+    // With an owner record in place, the owner may add another owner key.
+    const second = await call(
       "/api/keys",
-      OWNER2,
+      header,
       json({
-        label: "migrated",
+        label: "second",
         role: "owner",
-        keyHash: await sha256Hex(OWNER),
+        keyHash: await sha256Hex(await ownerHeaderKey(OWNER2)),
       }),
     );
-    expect(same.status).toBe(201);
-    expect((await call("/api/key", OWNER)).status).toBe(200);
+    expect(second.status).toBe(201);
+    expect((await call("/api/key", await ownerHeaderKey(OWNER2))).status).toBe(
+      200,
+    );
+    // The last owner record cannot be revoked (it would bring the secret back).
+    const { keys } = (await (await call("/api/keys", header)).json()) as {
+      keys: { id: string; role: string }[];
+    };
+    const ownerIds = keys.filter((k) => k.role === "owner").map((k) => k.id);
+    expect(ownerIds).toHaveLength(2);
+    const del = (id: string) =>
+      call(`/api/keys/${id}`, header, { method: "DELETE" });
+    expect((await del(ownerIds[1])).status).toBe(200);
+    const last = await del(ownerIds[0]);
+    expect(last.status).toBe(400);
+    expect((await call("/api/key", header)).status).toBe(200);
+    expect((await call("/api/key", OWNER)).status).toBe(401);
   });
 });

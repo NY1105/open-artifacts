@@ -45,6 +45,36 @@ type KeyEnv = {
   };
 };
 
+// The owner key is never the header. Browsers and the CLI send its header
+// key: "oah_" + base64url(HKDF-SHA256(owner key, salt "open-artifacts",
+// info "oa-owner-header-v1", 256 bits)); an owner record stores the SHA-256
+// of that. The wrap key (ownerWrap) uses info "oa-owner-wrap-v1", so a
+// captured header or log line cannot open a password page. Only the
+// OWNER_KEY_SHA256 secret (before "keys owner-migrate") is matched against
+// the raw owner key.
+export async function ownerHeaderKey(ownerKey: string): Promise<string> {
+  const te = new TextEncoder();
+  const ikm = await crypto.subtle.importKey(
+    "raw",
+    te.encode(ownerKey),
+    "HKDF",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: te.encode("open-artifacts"),
+      info: te.encode("oa-owner-header-v1"),
+    },
+    ikm,
+    256,
+  );
+  const b64 = btoa(String.fromCharCode(...new Uint8Array(bits)));
+  return `oah_${b64.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")}`;
+}
+
 // One lookup per request: the authorizer is asked several times per page view.
 const grants = new WeakMap<Request, Promise<KeyGrant>>();
 
@@ -280,6 +310,30 @@ keysApi.post("/keys", async (c) => {
   if (typeof keyHash !== "string" || !/^[0-9a-f]{64}$/.test(keyHash)) {
     return c.json({ error: "keyHash must be a lowercase SHA-256 hex" }, 400);
   }
+  if (role === "owner") {
+    // An owner key never expires: an expiring owner record would bring the
+    // OWNER_KEY_SHA256 secret back the moment it ran out.
+    if (body.expiresAt !== undefined && body.expiresAt !== null) {
+      return c.json({ error: "an owner key cannot expire" }, 400);
+    }
+    // While the secret is the only owner, the first owner record must be the
+    // same owner key (its header key), else the owner is locked out and every
+    // ownerWrap made with that key stops opening. "keys owner-migrate" does it.
+    const grant = await keyGrant(c);
+    if (grant.kind === "owner" && grant.key === null) {
+      const presented = c.req.header(KEY_HEADER)?.trim() ?? "";
+      const expected = await sha256Hex(await ownerHeaderKey(presented));
+      if (keyHash !== expected) {
+        return c.json(
+          {
+            error:
+              "the first owner record must be the current owner key: run keys owner-migrate",
+          },
+          400,
+        );
+      }
+    }
+  }
   let expiresAt: string | null = null;
   if (body.expiresAt !== undefined && body.expiresAt !== null) {
     const when =
@@ -335,7 +389,23 @@ function validateScope(raw: unknown): KeyScope | string {
 keysApi.delete("/keys/:id", async (c) => {
   const denied = await ownerOnly(c);
   if (denied) return denied;
-  const revoked = await storeFrom(c).revokeAccessKey(c.req.param("id"));
+  // Revoking the last owner record would bring the OWNER_KEY_SHA256 secret
+  // (the raw owner key) back. Add another owner key first.
+  const id = c.req.param("id");
+  const now = new Date().toISOString();
+  const owners = (await storeFrom(c).listAccessKeys()).filter(
+    (k) =>
+      k.role === "owner" &&
+      k.revokedAt === null &&
+      (k.expiresAt === null || k.expiresAt > now),
+  );
+  if (owners.length === 1 && owners[0].id === id) {
+    return c.json(
+      { error: "this is the last owner key; add another owner key first" },
+      400,
+    );
+  }
+  const revoked = await storeFrom(c).revokeAccessKey(id);
   return revoked
     ? c.json({ ok: true })
     : c.json({ error: "key not found or already revoked" }, 404);

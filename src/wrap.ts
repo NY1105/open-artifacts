@@ -3976,18 +3976,48 @@ export interface UnlockShellOptions {
   visibility?: Visibility;
 }
 
+// Owner key -> two keys (src/keys.ts ownerHeaderKey, artifact.mjs): the
+// header key "oah_..." (HKDF info "oa-owner-header-v1") is what an owner
+// browser sends; the raw owner key stays in "oa-owner-key" and is used only
+// to open ownerWrap (info "oa-owner-wrap-v1"). A header cannot open a wrap.
+// oaPrepareKey(raw) returns the value to send for a pasted key: the header
+// key if the server takes it, else the raw key (viewer keys, and the owner
+// key before "keys owner-migrate").
+const KEY_PREPARE_JS = `
+async function oaHeaderKey(raw){
+  var te=new TextEncoder();
+  var ikm=await crypto.subtle.importKey("raw",te.encode(raw),"HKDF",false,["deriveBits"]);
+  var bits=new Uint8Array(await crypto.subtle.deriveBits({name:"HKDF",hash:"SHA-256",salt:te.encode("open-artifacts"),info:te.encode("oa-owner-header-v1")},ikm,256));
+  var s="";for(var i=0;i<bits.length;i++)s+=String.fromCharCode(bits[i]);
+  return "oah_"+btoa(s).split("+").join("-").split("/").join("_").split("=").join("");
+}
+async function oaWhoIs(key){
+  var r=await fetch("/api/key",{headers:{"x-oa-key":key},cache:"no-store"});
+  return r.ok?r.json():null;
+}
+async function oaPrepareKey(raw,rawFailed){
+  if(raw.indexOf("oah_")===0)return raw;
+  try{
+    var header=await oaHeaderKey(raw);
+    if(await oaWhoIs(header)){try{localStorage.setItem("oa-owner-key",raw)}catch(e){}return header;}
+    if(!rawFailed){var me=await oaWhoIs(raw);if(me&&me.role==="owner"){try{localStorage.setItem("oa-owner-key",raw)}catch(e){}}}
+  }catch(e){}
+  return raw;
+}
+`;
+
 // Access-key chip (src/keys.ts). When this browser holds a saved key, the
 // header slot shows "Key: <role or groups>" and a menu with "Forget key".
 // The key is read from localStorage on this (host) origin only and sent only
 // in the X-OA-Key header to same-origin /api/key. The artifact frame is an
 // opaque-origin sandbox and can reach neither.
-const KEY_CHIP_SCRIPT = `
+const KEY_CHIP_SCRIPT = `${KEY_PREPARE_JS}
 (function(){
   var slot=document.getElementById('oa-account-slot');
   if(!slot)return;
   var KEY='oa-key';
   function getKey(){try{return localStorage.getItem(KEY)}catch(e){return null}}
-  function forget(){try{localStorage.removeItem(KEY)}catch(e){}}
+  function forget(){try{localStorage.removeItem(KEY);localStorage.removeItem('oa-owner-key')}catch(e){}}
   function sync(){if(window.__oaSyncHeaderOverflow)window.__oaSyncHeaderOverflow();}
   function render(){
     slot.textContent='';
@@ -4008,7 +4038,12 @@ const KEY_CHIP_SCRIPT = `
     document.addEventListener('click',close);
     slot.appendChild(btn);slot.appendChild(menu);sync();
     fetch('/api/key',{headers:{"x-oa-key":key},cache:'no-store'}).then(function(r){
-      if(r.status===401){name.textContent='Key: not valid';return null;}
+      if(r.status===401){
+        name.textContent='Key: not valid';
+        // An owner key saved before "keys owner-migrate": switch it to the header key.
+        oaPrepareKey(key,true).then(function(next){if(next!==key){try{localStorage.setItem(KEY,next)}catch(e){}render();}});
+        return null;
+      }
       return r.ok?r.json():null;
     }).then(function(me){
       if(!me)return;
@@ -4171,8 +4206,8 @@ async function decrypt(password){
 async function ownerDecrypt(){
   const w=OA.envelope.ownerWrap;
   let saved=null;
-  try{saved=localStorage.getItem("oa-key")}catch(e){}
-  if(!w||!saved)return null;
+  try{saved=localStorage.getItem("oa-owner-key")||localStorage.getItem("oa-key")}catch(e){}
+  if(!w||!saved||saved.indexOf("oah_")===0)return null;
   const te=new TextEncoder();
   const ikm=await crypto.subtle.importKey("raw",te.encode(saved),"HKDF",false,["deriveKey"]);
   const wrapKey=await crypto.subtle.deriveKey(
@@ -4403,7 +4438,7 @@ const DIRECTORY_CSS = `
 @media (max-width:52rem){.oa-dir-rows a{grid-template-columns:1.5rem minmax(0,1fr)}.oa-dir-meta{grid-column:2;justify-content:flex-start}.oa-dir-desc{grid-column:2}}
 `;
 
-const DIRECTORY_SCRIPT = `
+const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
 (function(){
   var KEY="oa-key";
   function getKey(){try{return localStorage.getItem(KEY)}catch(e){return null}}
@@ -4474,6 +4509,7 @@ const DIRECTORY_SCRIPT = `
     error.textContent="";
     var key=input.value.trim();if(!key)return;
     button.disabled=true;
+    key=await oaPrepareKey(key);
     var result=await load(key).catch(function(){return "error"});
     button.disabled=false;
     if(result==="ok"){setKey(key);input.value="";if(window.__oaKeyChip)window.__oaKeyChip();return}
@@ -4484,6 +4520,10 @@ const DIRECTORY_SCRIPT = `
     if(saved){
       var result=await load(saved).catch(function(){return "error"});
       if(result==="ok")return;
+      if(result==="denied"){
+        var next=await oaPrepareKey(saved,true);
+        if(next!==saved&&await load(next).catch(function(){return "error"})==="ok"){setKey(next);if(window.__oaKeyChip)window.__oaKeyChip();return}
+      }
       error.textContent=result==="denied"?"The key saved in this browser is not valid.":MESSAGES[result];
     }
     input.focus();
@@ -4585,6 +4625,7 @@ const OA = {
   brand: ${jsonForInlineScript(brand.name)},
 };
 ${SPLICE_SCRIPT}
+${KEY_PREPARE_JS}
 const KEY="oa-key";
 function getKey(){try{return localStorage.getItem(KEY)}catch(e){return null}}
 function setKey(v){try{localStorage.setItem(KEY,v)}catch(e){}}
@@ -4622,10 +4663,11 @@ async function tryKey(key){
 form.addEventListener("submit",async function(event){
   event.preventDefault();
   error.textContent="";
-  const key=input.value.trim();
+  let key=input.value.trim();
   if(!key)return;
   button.disabled=true;
   button.textContent="Opening\u2026";
+  key=await oaPrepareKey(key);
   const result=await tryKey(key).catch(function(){return "error"});
   if(result==="ok"){setKey(key);input.value="";if(window.__oaKeyChip)window.__oaKeyChip();return;}
   error.textContent=MESSAGES[result];
@@ -4639,6 +4681,10 @@ form.addEventListener("submit",async function(event){
   if(saved){
     const result=await tryKey(saved).catch(function(){return "error"});
     if(result==="ok")return;
+    if(result==="denied"){
+      const next=await oaPrepareKey(saved,true);
+      if(next!==saved&&await tryKey(next).catch(function(){return "error"})==="ok"){setKey(next);if(window.__oaKeyChip)window.__oaKeyChip();return;}
+    }
     error.textContent=result==="denied"?"The key saved in this browser does not open this page.":MESSAGES[result];
   }
   input.focus();

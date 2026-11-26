@@ -158,9 +158,20 @@ Every key is one record in D1 `access_keys`: SHA-256 hash, role, scope, label,
 created, expires, revoked. Roles today are `owner` and `viewer`; `admin` and
 `editor` are refused until they are defined. An expired or revoked key gets 401.
 
-`OWNER_KEY_SHA256` is the owner key until an owner record exists. Move it into
-a record once with `keys owner-migrate` (sends the hash of the local owner key);
-the same key keeps working, and the secret alone is refused after that.
+The owner key is never sent once it is moved. From it, HKDF-SHA256 (salt
+`open-artifacts`) makes two separate keys: the header key `oah_…` (info
+`oa-owner-header-v1`), which browsers and the CLI send in `X-OA-Key`, and the
+wrap key (info `oa-owner-wrap-v1`) for password pages. A captured header
+cannot open a password page.
+
+`OWNER_KEY_SHA256` (SHA-256 of the raw owner key) is the owner until an owner
+record exists. Move it once with `keys owner-migrate`: it writes a record for
+the header key, sent with the raw key the secret still knows. After that the
+raw key and the secret are refused. While the secret is the only owner, the
+server refuses any other owner record; an owner key cannot expire; the last
+owner key cannot be revoked. A browser that saved the raw owner key earlier
+sends it once more after the move, then switches to the header key; to avoid
+even that, "Forget key" and paste it again.
 
 `<instance>/a/` lists the pages a saved key opens (the owner key: every
 page; a viewer key: the pages in its scope). Without a key it lists nothing.

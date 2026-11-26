@@ -54,9 +54,16 @@ function fail(message) {
   process.exit(1);
 }
 
+// A parse error message quotes part of the file, and these files hold
+// tokens and passwords, so only the file name is ever reported.
 function readJson(path, fallback) {
   if (!existsSync(path)) return fallback;
-  return JSON.parse(readFileSync(path, "utf8"));
+  const text = readFileSync(path, "utf8");
+  try {
+    return JSON.parse(text);
+  } catch {
+    fail(`${path} is not valid JSON; fix or remove it`);
+  }
 }
 
 function writeJson(path, value, mode = 0o644) {
@@ -2201,6 +2208,31 @@ function ownerKey() {
   );
 }
 
+// The owner key's header key (see ownerHeaderKey in src/keys.ts; same HKDF).
+// The raw owner key itself is only sent while the server still knows it by
+// the OWNER_KEY_SHA256 secret, i.e. when the header key gets a 401.
+async function ownerHeaderKey(raw) {
+  const te = new TextEncoder();
+  const ikm = await webcrypto.subtle.importKey(
+    "raw",
+    te.encode(raw),
+    "HKDF",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await webcrypto.subtle.deriveBits(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: te.encode("open-artifacts"),
+      info: te.encode("oa-owner-header-v1"),
+    },
+    ikm,
+    256,
+  );
+  return `oah_${Buffer.from(bits).toString("base64url")}`;
+}
+
 async function keyRequest(method, url, body, key) {
   const headers = { "x-oa-key": key };
   if (body !== undefined) headers["content-type"] = "application/json";
@@ -2247,15 +2279,30 @@ async function commandKeys(sub, rest, flags) {
     );
   }
   const base = `${keysUrl}/api/keys`;
-  const ownerKeyBound = () =>
-    bindSecret(
-      ownerKey(),
-      recorded ? hostOf(recorded) : hostOf(keysUrl),
-      "owner key",
-      recorded
-        ? undefined
-        : () => writeFileSync(hostFile, `${keysUrl}\n`, { mode: 0o600 }),
-    );
+  // The value this command sends: asks GET /api/key once with the header
+  // key; only if the server does not know it yet (before owner-migrate) is
+  // the raw owner key tried. Both may go only to the owner host.
+  const ownerKeyBound = async () => {
+    const raw = ownerKey();
+    const bind = (value, what) =>
+      bindSecret(
+        value,
+        recorded ? hostOf(recorded) : hostOf(keysUrl),
+        what,
+        recorded
+          ? undefined
+          : () => writeFileSync(hostFile, `${keysUrl}\n`, { mode: 0o600 }),
+      );
+    const header = bind(await ownerHeaderKey(raw), "owner header key");
+    const isOwner = async (key) => {
+      const me = await keyRequest("GET", `${keysUrl}/api/key`, undefined, key);
+      return me.status === 200 && me.json.role === "owner";
+    };
+    if (await isOwner(header)) return header;
+    const plain = bind(raw, "owner key");
+    if (await isOwner(plain)) return plain;
+    fail(`the server at ${keysUrl} does not accept this owner key`);
+  };
   if (sub === "create") {
     const list = (value) =>
       (value ?? "")
@@ -2292,7 +2339,7 @@ async function commandKeys(sub, rest, flags) {
     if (!out && spawnSync("which", ["pbcopy"]).status !== 0) {
       fail("no clipboard (pbcopy) here; pass --out <file> to save the key");
     }
-    const owner = ownerKeyBound();
+    const owner = await ownerKeyBound();
     const key = newAccessKey();
     // Hand the value over first, then register it. If the hand-over fails,
     // nothing is registered; if registering fails or the CLI exits for any
@@ -2357,7 +2404,7 @@ async function commandKeys(sub, rest, flags) {
       "GET",
       base,
       undefined,
-      ownerKeyBound(),
+      await ownerKeyBound(),
     );
     if (status !== 200)
       fail(`keys list failed (${status}): ${json.error ?? "unknown error"}`);
@@ -2386,13 +2433,21 @@ async function commandKeys(sub, rest, flags) {
     return;
   }
   if (sub === "owner-migrate") {
-    // Writes an owner record for the owner key this machine already holds
-    // (hash only). From then on the server refuses OWNER_KEY_SHA256.
-    const owner = ownerKeyBound();
+    // Writes an owner record for this machine's owner key: the SHA-256 of
+    // its header key. Sent with the raw key, which the server still knows by
+    // OWNER_KEY_SHA256; from then on the raw key and the secret are refused.
+    const owner = await ownerKeyBound();
+    const header = await ownerHeaderKey(ownerKey());
+    if (owner === header) {
+      console.log(
+        "already done: the server knows this owner key's header key.",
+      );
+      return;
+    }
     const { status, json } = await keyRequest(
       "POST",
       base,
-      { label: flags.label ?? "owner", role: "owner", keyHash: sha256(owner) },
+      { label: flags.label ?? "owner", role: "owner", keyHash: sha256(header) },
       owner,
     );
     if (status !== 201)
@@ -2414,7 +2469,7 @@ async function commandKeys(sub, rest, flags) {
       "DELETE",
       `${base}/${encodeURIComponent(rest[0])}`,
       undefined,
-      ownerKeyBound(),
+      await ownerKeyBound(),
     );
     if (status !== 200)
       fail(`keys revoke failed (${status}): ${json.error ?? "unknown error"}`);
@@ -2441,7 +2496,7 @@ async function wrapPasswords(keysUrl, ownerKeyBound, flags) {
   if (files.length === 0) {
     fail("keys wrap-passwords needs --credentials <file>[,<file>...]");
   }
-  const owner = ownerKeyBound();
+  const owner = await ownerKeyBound();
   const ownerValue = ownerKey();
   const passwords = new Map();
   for (const file of files) {
@@ -2469,15 +2524,13 @@ async function wrapPasswords(keysUrl, ownerKeyBound, flags) {
       continue;
     }
     const version = meta.json.version;
-    let envelope;
-    try {
-      const res = await secureFetch(`${page}/raw?v=${version}`, {
-        headers: { "x-oa-key": owner },
-      });
-      envelope = res.ok ? await res.json() : null;
-    } catch {
-      envelope = null;
-    }
+    const raw = await keyRequest(
+      "GET",
+      `${page}/raw?v=${version}`,
+      undefined,
+      owner,
+    );
+    const envelope = raw.status === 200 ? raw.json : null;
     if (!envelope?.salt) {
       counts.notFound++;
       lists.notFound.push(id);

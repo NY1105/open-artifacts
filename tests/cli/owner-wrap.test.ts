@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
-import { randomBytes, webcrypto } from "node:crypto";
+import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { viewerOwnerDecrypt } from "./owner-decrypt.js";
+import { viewerHeaderKey, viewerOwnerDecrypt } from "./owner-decrypt.js";
 
 // tests/features/keys.feature — "The owner key opens password pages".
 const SCRIPT = resolve(
@@ -64,6 +64,12 @@ type Patch = {
 let server: Server;
 let apiUrl = "";
 let patches: Patch[] = [];
+// Which owner key the mock server knows: "header" after owner-migrate (an
+// owner record for the header key), "raw" before (the OWNER_KEY_SHA256 secret).
+let knows: "header" | "raw" = "header";
+let sentKeys: string[] = [];
+let posts: Patch[] = [];
+let OWNER_H = "";
 const pages: Record<string, Awaited<ReturnType<typeof encrypt>>> = {};
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -75,15 +81,27 @@ function readBody(req: IncomingMessage): Promise<string> {
 }
 
 beforeAll(async () => {
+  OWNER_H = await ownerHeader(OWNER);
   pages.p1 = await encrypt(PAGE_TEXT, PASSWORD);
   pages.p2 = await encrypt(PAGE_TEXT, PASSWORD);
   server = createServer(async (req, res) => {
     const raw = await readBody(req);
     res.setHeader("content-type", "application/json");
-    const ok = req.headers["x-oa-key"] === OWNER;
+    const sent = req.headers["x-oa-key"] as string;
+    sentKeys.push(sent);
+    const ok = sent === (knows === "header" ? OWNER_H : OWNER);
     const m = req.url?.match(/^\/api\/artifacts\/(\w+)(\/raw\?v=3)?$/);
     const page = m ? pages[m[1]] : undefined;
-    if (!ok || !m || !page) {
+    if (!ok) {
+      res.statusCode = 401;
+      res.end(JSON.stringify({ error: "no valid key" }));
+    } else if (req.url === "/api/key") {
+      res.end(JSON.stringify({ role: "owner" }));
+    } else if (req.method === "POST" && req.url === "/api/keys") {
+      posts.push({ url: req.url, key: sent, body: JSON.parse(raw) });
+      res.statusCode = 201;
+      res.end(JSON.stringify({ id: "kown", role: "owner" }));
+    } else if (!m || !page) {
       res.statusCode = 404;
       res.end("{}");
     } else if (req.method === "PATCH") {
@@ -109,6 +127,9 @@ let home = "";
 let credentials = "";
 beforeEach(() => {
   patches = [];
+  posts = [];
+  sentKeys = [];
+  knows = "header";
   home = mkdtempSync(join(tmpdir(), "oa-wrap-home-"));
   const config = join(home, ".config/open-artifacts");
   mkdirSync(config, { recursive: true });
@@ -123,19 +144,48 @@ beforeEach(() => {
 });
 afterAll(() => rmSync(home, { recursive: true, force: true }));
 
-async function wrap(...extra: string[]) {
-  const out = await run(
-    process.execPath,
-    [SCRIPT, "keys", "wrap-passwords", "--credentials", credentials, ...extra],
-    {
-      cwd: home,
-      env: { ...process.env, HOME: home, OPEN_ARTIFACTS_OWNER_KEY: "" },
-    },
-  );
+async function cli(args: string[]) {
+  const out = await run(process.execPath, [SCRIPT, ...args], {
+    cwd: home,
+    env: { ...process.env, HOME: home, OPEN_ARTIFACTS_OWNER_KEY: "" },
+  }).catch((e: { stdout: string; stderr: string; code: number }) => e);
   const text = out.stdout + out.stderr;
-  for (const secret of [OWNER, PASSWORD, WRONG])
+  for (const secret of [OWNER, OWNER_H, PASSWORD, WRONG])
     expect(text).not.toContain(secret);
-  return text;
+  return { text, code: (out as { code?: number }).code ?? 0 };
+}
+const wrap = async (...extra: string[]) =>
+  (
+    await cli([
+      "keys",
+      "wrap-passwords",
+      "--credentials",
+      credentials,
+      ...extra,
+    ])
+  ).text;
+
+// Same HKDF as src/keys.ts ownerHeaderKey.
+async function ownerHeader(raw: string) {
+  const te = new TextEncoder();
+  const ikm = await webcrypto.subtle.importKey(
+    "raw",
+    te.encode(raw),
+    "HKDF",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await webcrypto.subtle.deriveBits(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: te.encode("open-artifacts"),
+      info: te.encode("oa-owner-header-v1"),
+    },
+    ikm,
+    256,
+  );
+  return `oah_${Buffer.from(bits).toString("base64url")}`;
 }
 
 describe("keys wrap-passwords", () => {
@@ -154,7 +204,9 @@ describe("keys wrap-passwords", () => {
     expect(text).toContain("wrapped 1");
     expect(patches).toHaveLength(1);
     expect(patches[0].url).toBe("/api/artifacts/p1");
-    expect(patches[0].key).toBe(OWNER);
+    // The header key, never the raw owner key, once the server knows it.
+    expect(patches[0].key).toBe(OWNER_H);
+    expect(sentKeys).not.toContain(OWNER);
     const { ownerWrap, version } = patches[0].body as {
       ownerWrap: { iv: string; key: string };
       version: number;
@@ -168,6 +220,11 @@ describe("keys wrap-passwords", () => {
     // No saved key, or no ownerWrap: nothing is tried.
     expect(await viewerOwnerDecrypt(envelope, null)).toBeNull();
     expect(await viewerOwnerDecrypt(pages.p1, OWNER)).toBeNull();
+    // The header key cannot open the wrap: it is a different HKDF output.
+    expect(await viewerOwnerDecrypt(envelope, OWNER_H)).toBeNull();
+    await expect(
+      viewerOwnerDecrypt(envelope, OWNER_H.slice(4)),
+    ).rejects.toThrow();
     // The wrap is bound to its own page: moved to another page it fails.
     await expect(
       viewerOwnerDecrypt({ ...pages.p2, ownerWrap }, OWNER),
@@ -187,5 +244,55 @@ describe("keys wrap-passwords", () => {
       "keys wrap-passwords needs --credentials",
     );
     expect(patches).toHaveLength(0);
+  });
+
+  it("before owner-migrate it sends the raw key only after the header key gets 401", async () => {
+    knows = "raw";
+    const text = await wrap("--apply");
+    expect(text).toContain("wrapped 1");
+    expect(sentKeys[0]).toBe(OWNER_H);
+    expect(sentKeys[1]).toBe(OWNER);
+    expect(patches[0].key).toBe(OWNER);
+  });
+
+  it("reports a broken credentials file by name only, never its text", async () => {
+    const fake = "FAKE_pw_should_never_print_7731";
+    writeFileSync(credentials, `{"passwords":{"p1":"${fake}",`);
+    const out = await cli([
+      "keys",
+      "wrap-passwords",
+      "--credentials",
+      credentials,
+    ]);
+    expect(out.code).toBe(1);
+    expect(out.text).toContain(`${credentials} is not valid JSON`);
+    expect(out.text).not.toContain(fake);
+    expect(out.text).not.toContain("FAKE");
+    expect(patches).toHaveLength(0);
+  });
+});
+
+describe("keys owner-migrate", () => {
+  it("registers the header key, sent with the raw key the secret still knows", async () => {
+    knows = "raw";
+    const out = await cli(["keys", "owner-migrate"]);
+    expect(out.code).toBe(0);
+    expect(posts).toHaveLength(1);
+    expect(posts[0].key).toBe(OWNER);
+    expect(posts[0].body).toEqual({
+      label: "owner",
+      role: "owner",
+      keyHash: createHash("sha256").update(OWNER_H).digest("hex"),
+    });
+    expect(JSON.stringify(posts[0].body)).not.toContain(OWNER);
+  });
+});
+
+describe("the header key", () => {
+  it("is the same in the CLI, the browser and the server (test vector)", async () => {
+    const vector = "oah_21J10HREULhqKbrWNVt6_HxErfSSY449G_PuBHzB8oA";
+    expect(await ownerHeader("oak_test_vector")).toBe(vector);
+    expect(await viewerHeaderKey("oak_test_vector")).toBe(vector);
+    expect(await viewerHeaderKey(OWNER)).toBe(OWNER_H);
   });
 });

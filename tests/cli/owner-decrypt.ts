@@ -59,3 +59,25 @@ export async function viewerOwnerDecrypt(
     context,
   ) as Promise<string | null>;
 }
+
+// Runs the browser's own oaHeaderKey() from the list page (src/wrap.ts).
+export async function viewerHeaderKey(raw: string): Promise<string> {
+  const wrap = (await import(WRAP)) as {
+    directoryPage: (options: Record<string, unknown>) => string;
+  };
+  const html = wrap.directoryPage({
+    brand: { name: "Open Artifacts", wordmark: "OPEN ARTIFACTS", tagline: "t" },
+    branded: false,
+    brandUrl: null,
+    nonce: "bm9uY2U=",
+  });
+  const fn = html.match(/async function oaHeaderKey\(raw\)\{[\s\S]*?\n\}/)?.[0];
+  if (!fn) throw new Error("oaHeaderKey not found");
+  return runInNewContext(`${fn}\noaHeaderKey(${JSON.stringify(raw)})`, {
+    crypto: webcrypto,
+    TextEncoder,
+    Uint8Array,
+    String,
+    btoa,
+  }) as Promise<string>;
+}
