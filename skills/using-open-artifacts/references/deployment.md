@@ -152,6 +152,9 @@ node "$ARTIFACT_CLI" keys list
 node "$ARTIFACT_CLI" keys revoke <id>    # stops on the next request
 ```
 
+`<instance>/directory` lists the pages a saved key opens (the owner key: every
+page; a viewer key: its groups' pages). Without a key it lists nothing.
+
 Wrong keys are limited to 20 per minute per IP by the `KEY_LIMITER`
 rate-limit binding in `wrangler.jsonc`. Password-protected pages are not
 affected by keys: they still need their password. A page cannot be both

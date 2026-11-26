@@ -66,4 +66,15 @@ describe("access-key scripts parse", () => {
     });
     expect(parseInline(html)).toBeGreaterThan(3);
   });
+  it("directory page", async () => {
+    const wrap = (await import(WRAP)) as Wrap;
+    const html = wrap.directoryPage({
+      brand,
+      branded: false,
+      brandUrl: null,
+      nonce: "bm9uY2U=",
+    });
+    expect(parseInline(html)).toBeGreaterThan(3);
+    expect(html).toContain('id="oa-key-form"');
+  });
 });

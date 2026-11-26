@@ -1,0 +1,196 @@
+import { env } from "cloudflare:workers";
+import { beforeAll, describe, expect, it } from "vitest";
+import type { AppContext } from "../../src/api";
+import { createApp } from "../../src/app";
+import { defaultAuthorizer } from "../../src/authorizer";
+import { keyAuthorizer } from "../../src/keys";
+import { sha256Hex } from "../../src/tokens";
+
+// tests/features/directory.feature
+const BASE = "http://artifacts.test";
+const rand = (tag: string) =>
+  `oak_${tag}_${[...crypto.getRandomValues(new Uint8Array(20))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+const OWNER = rand("owner");
+const TEAM = rand("team");
+
+type Bindings = AppContext["Bindings"];
+let keyEnv: Bindings;
+const app = createApp(keyAuthorizer(defaultAuthorizer));
+
+function call(path: string, key?: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  if (key) headers.set("x-oa-key", key);
+  return app.fetch(new Request(`${BASE}${path}`, { ...init, headers }), keyEnv);
+}
+
+async function publish(title: string, extra: Record<string, unknown> = {}) {
+  const res = await call("/api/artifacts", undefined, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      content: "<p>x</p>",
+      title,
+      description: `About ${title}`,
+      favicon: "📊",
+      ...extra,
+    }),
+  });
+  return ((await res.json()) as { id: string }).id;
+}
+
+type Row = {
+  id: string;
+  url: string;
+  title: string;
+  description: string;
+  favicon: string;
+  updatedAt: string;
+  protected: boolean;
+  visibility: string;
+  group: string | null;
+};
+
+const ids: Record<string, string> = {};
+beforeAll(async () => {
+  keyEnv = {
+    ...env,
+    OWNER_KEY_SHA256: await sha256Hex(OWNER),
+    KEY_LIMITER: undefined,
+  } as Bindings;
+  await call("/api/keys", OWNER, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      label: "team",
+      groups: ["team"],
+      keyHash: await sha256Hex(TEAM),
+    }),
+  });
+  ids.team = await publish("Dir team page", {
+    visibility: "org",
+    orgId: "team",
+  });
+  ids.other = await publish("Dir other page", {
+    visibility: "org",
+    orgId: "other",
+  });
+  ids.private = await publish("Dir private page", { visibility: "private" });
+  ids.public = await publish("Dir public page");
+  ids.locked = await publish("Dir locked page", {
+    content: "AAAA",
+    encrypted: {
+      salt: "AAAAAAAAAAAAAAAAAAAAAA==",
+      iv: "AAAAAAAAAAAAAAAA",
+      iterations: 600000,
+    },
+  });
+});
+
+describe("directory page", () => {
+  it("serves an empty shell with only the key box, nothing inlined", async () => {
+    const res = await call("/directory");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-security-policy")).toContain(
+      "connect-src 'self'",
+    );
+    const html = await res.text();
+    expect(html).toContain('id="oa-key-form"');
+    for (const id of Object.values(ids)) expect(html).not.toContain(id);
+    expect(html).not.toContain("Dir public page");
+    expect(html).not.toContain("Dir team page");
+    // Even with a key header the shell stays the same (the list is fetched).
+    expect(await (await call("/directory", OWNER)).text()).not.toContain(
+      "Dir team page",
+    );
+  });
+});
+
+describe("/api/directory", () => {
+  it("answers 401 without a key or with a wrong key", async () => {
+    expect((await call("/api/directory")).status).toBe(401);
+    expect((await call("/api/directory", rand("wrong"))).status).toBe(401);
+  });
+
+  it("a group key lists only its group's pages", async () => {
+    const res = await call("/api/directory", TEAM);
+    expect(res.status).toBe(200);
+    const { artifacts } = (await res.json()) as { artifacts: Row[] };
+    const listed = artifacts.map((a) => a.id);
+    expect(listed).toContain(ids.team);
+    for (const hidden of [ids.other, ids.private, ids.public, ids.locked])
+      expect(listed).not.toContain(hidden);
+  });
+
+  it("the owner key lists everything with the row fields", async () => {
+    const { artifacts } = (await (
+      await call("/api/directory", OWNER)
+    ).json()) as { artifacts: Row[] };
+    const byId = new Map(artifacts.map((a) => [a.id, a]));
+    for (const id of Object.values(ids)) expect(byId.has(id), id).toBe(true);
+    expect(byId.get(ids.team)).toMatchObject({
+      title: "Dir team page",
+      description: "About Dir team page",
+      favicon: "📊",
+      protected: false,
+      visibility: "org",
+      group: "team",
+      url: `${BASE}/a/${ids.team}`,
+    });
+    expect(byId.get(ids.locked)).toMatchObject({
+      protected: true,
+      visibility: "public",
+      group: null,
+    });
+    expect(typeof byId.get(ids.public)?.updatedAt).toBe("string");
+    // Newest first.
+    const times = artifacts.map((a) => a.updatedAt);
+    expect([...times].sort().reverse()).toEqual(times);
+  });
+
+  it("never echoes the key", async () => {
+    for (const key of [OWNER, TEAM]) {
+      const text = await (await call("/api/directory", key)).text();
+      expect(text).not.toContain(key);
+    }
+  });
+});
+
+// Keep last: it adds 1000 rows straight into D1.
+describe("a directory longer than the cap", () => {
+  it("says the list was cut instead of hiding it", async () => {
+    const before = (await (await call("/api/directory", OWNER)).json()) as {
+      cut: boolean;
+    };
+    expect(before.cut).toBe(false);
+
+    const db = (keyEnv as unknown as { DB: D1Database }).DB;
+    const source = ids[Object.keys(ids)[0]];
+    const cols = (
+      await db.prepare("SELECT name FROM pragma_table_info('artifacts')").all<{
+        name: string;
+      }>()
+    ).results.map((r) => r.name);
+    const pick = cols
+      .map((c) => (c === "id" ? "?" : c === "channel_hash" ? "NULL" : c))
+      .join(",");
+    const insert = db.prepare(
+      `INSERT INTO artifacts (${cols.join(",")}) SELECT ${pick} FROM artifacts WHERE id = ?`,
+    );
+    await db.batch(
+      Array.from({ length: 1000 }, (_, i) =>
+        insert.bind(`cap${String(i).padStart(8, "0")}`, source),
+      ),
+    );
+
+    const after = (await (await call("/api/directory", OWNER)).json()) as {
+      artifacts: Row[];
+      cut: boolean;
+      cap: number;
+    };
+    expect(after.cut).toBe(true);
+    expect(after.cap).toBe(1000);
+    expect(after.artifacts).toHaveLength(1000);
+    const html = await (await call("/directory")).text();
+    expect(html).toContain("list cut at");
+  });
+});
