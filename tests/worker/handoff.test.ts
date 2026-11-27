@@ -200,7 +200,6 @@ describe("handoff chrome with OPEN_ARTIFACTS_HANDOFF=1", () => {
       panelStart,
     );
     const brand = html.indexOf('<a class="oa-brand"', panelStart);
-    const account = html.indexOf('<span id="oa-account-slot"', panelStart);
     const comments = html.indexOf('<button class="oa-cm-toggle"', headerStart);
     const theme = html.indexOf('<button id="oa-theme-toggle"', headerStart);
 
@@ -208,8 +207,7 @@ describe("handoff chrome with OPEN_ARTIFACTS_HANDOFF=1", () => {
     expect(panelStart).toBeGreaterThan(-1);
     expect(handoff).toBeLessThan(comments);
     expect(comments).toBeLessThan(theme);
-    expect(theme).toBeLessThan(account);
-    expect(account).toBeLessThan(brand);
+    expect(theme).toBeLessThan(brand);
   });
 
   it("a non-owner viewer sees no Handoff toggle button", async () => {

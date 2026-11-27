@@ -171,7 +171,7 @@ raw key and the secret are refused. While the secret is the only owner, the
 server refuses any other owner record; an owner key cannot expire; the last
 owner key cannot be revoked. A browser that saved the raw owner key earlier
 sends it once more after the move, then switches to the header key; to avoid
-even that, "Forget key" and paste it again.
+even that, clear this site's saved data in the browser and paste the key again.
 
 `<instance>/a/` lists the pages a saved key opens (the owner key: every
 page; a viewer key: the pages in its scope). Without a key it lists nothing.
