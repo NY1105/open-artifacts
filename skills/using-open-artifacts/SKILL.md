@@ -461,7 +461,9 @@ An instance may gate pages by **group** instead of a password. Set
 `"private"` for owner-only). Such a page opens only for a browser holding an
 access key of that group (or the owner key); the viewer saves the key in its
 browser once. Public pages (the default) are unchanged. Keys are managed by the
-instance owner with `node "$ARTIFACT_CLI" keys owner-init|create|list|revoke`;
+instance owner with `node "$ARTIFACT_CLI" keys owner-init|owner-migrate|create|list|revoke`
+(a key opens a group, a list of pages, or all pages; the owner key also opens
+password pages); never run `keys wrap-passwords` unless the owner asks;
 never print, log, or put a key value in a Recipe, URL, or commit. A gated page
 cannot also have a password; the CLI refuses that pair. The CLI sends a token
 or key only to the host recorded for it or typed with `--api`: pair

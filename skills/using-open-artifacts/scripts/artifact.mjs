@@ -54,9 +54,16 @@ function fail(message) {
   process.exit(1);
 }
 
+// A parse error message quotes part of the file, and these files hold
+// tokens and passwords, so only the file name is ever reported.
 function readJson(path, fallback) {
   if (!existsSync(path)) return fallback;
-  return JSON.parse(readFileSync(path, "utf8"));
+  const text = readFileSync(path, "utf8");
+  try {
+    return JSON.parse(text);
+  } catch {
+    fail(`${path} is not valid JSON; fix or remove it`);
+  }
 }
 
 function writeJson(path, value, mode = 0o644) {
@@ -424,10 +431,10 @@ function ensureGitignored() {
 const toBase64 = (bytes) => Buffer.from(bytes).toString("base64");
 const fromBase64 = (str) => new Uint8Array(Buffer.from(str, "base64"));
 
-async function encryptContent(plaintext, password) {
+// The page key, made from the password (PBKDF2 -> AES-GCM). Extractable so
+// the owner's copy (ownerWrap) can be made from it.
+async function pageKeyFor(password, salt, iterations) {
   const subtle = webcrypto.subtle;
-  const salt = webcrypto.getRandomValues(new Uint8Array(16));
-  const iv = webcrypto.getRandomValues(new Uint8Array(12));
   const baseKey = await subtle.importKey(
     "raw",
     new TextEncoder().encode(password),
@@ -435,26 +442,78 @@ async function encryptContent(plaintext, password) {
     false,
     ["deriveKey"],
   );
-  const key = await subtle.deriveKey(
-    { name: "PBKDF2", hash: "SHA-256", salt, iterations: PBKDF2_ITERATIONS },
+  return subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
     baseKey,
+    { name: "AES-GCM", length: 256 },
+    true,
+    ["encrypt", "decrypt"],
+  );
+}
+
+// ownerWrap: the page key encrypted with a key derived (HKDF) from the owner
+// key, bound to this envelope's salt. The viewer's ownerDecrypt() in
+// src/wrap.ts is the inverse; keep the two in step.
+async function ownerWrapFor(pageKey, saltB64, ownerKeyValue) {
+  const subtle = webcrypto.subtle;
+  const te = new TextEncoder();
+  const ikm = await subtle.importKey(
+    "raw",
+    te.encode(ownerKeyValue),
+    "HKDF",
+    false,
+    ["deriveKey"],
+  );
+  const wrapKey = await subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: te.encode("open-artifacts"),
+      info: te.encode("oa-owner-wrap-v1"),
+    },
+    ikm,
     { name: "AES-GCM", length: 256 },
     false,
     ["encrypt"],
   );
-  const ciphertext = await subtle.encrypt(
+  const iv = webcrypto.getRandomValues(new Uint8Array(12));
+  const raw = await subtle.exportKey("raw", pageKey);
+  const wrapped = await subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: te.encode(saltB64) },
+    wrapKey,
+    raw,
+  );
+  return { iv: toBase64(iv), key: toBase64(new Uint8Array(wrapped)) };
+}
+
+// The owner key on this machine, or null. Publishing never needs it; with it,
+// a password page also gets the owner's copy of its key.
+function ownerKeyIfAny() {
+  const fromEnv = process.env.OPEN_ARTIFACTS_OWNER_KEY?.trim();
+  if (fromEnv) return fromEnv;
+  return existsSync(OWNER_KEY_FILE())
+    ? readFileSync(OWNER_KEY_FILE(), "utf8").trim() || null
+    : null;
+}
+
+async function encryptContent(plaintext, password) {
+  const salt = webcrypto.getRandomValues(new Uint8Array(16));
+  const iv = webcrypto.getRandomValues(new Uint8Array(12));
+  const key = await pageKeyFor(password, salt, PBKDF2_ITERATIONS);
+  const ciphertext = await webcrypto.subtle.encrypt(
     { name: "AES-GCM", iv },
     key,
     new TextEncoder().encode(plaintext),
   );
-  return {
-    content: toBase64(new Uint8Array(ciphertext)),
-    encrypted: {
-      salt: toBase64(salt),
-      iv: toBase64(iv),
-      iterations: PBKDF2_ITERATIONS,
-    },
+  const encrypted = {
+    salt: toBase64(salt),
+    iv: toBase64(iv),
+    iterations: PBKDF2_ITERATIONS,
   };
+  const owner = ownerKeyIfAny();
+  if (owner)
+    encrypted.ownerWrap = await ownerWrapFor(key, encrypted.salt, owner);
+  return { content: toBase64(new Uint8Array(ciphertext)), encrypted };
 }
 
 // Symmetric inverse of encryptContent. The server's /raw endpoint returns
@@ -2149,6 +2208,31 @@ function ownerKey() {
   );
 }
 
+// The owner key's header key (see ownerHeaderKey in src/keys.ts; same HKDF).
+// The raw owner key itself is only sent while the server still knows it by
+// the OWNER_KEY_SHA256 secret, i.e. when the header key gets a 401.
+async function ownerHeaderKey(raw) {
+  const te = new TextEncoder();
+  const ikm = await webcrypto.subtle.importKey(
+    "raw",
+    te.encode(raw),
+    "HKDF",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await webcrypto.subtle.deriveBits(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: te.encode("open-artifacts"),
+      info: te.encode("oa-owner-header-v1"),
+    },
+    ikm,
+    256,
+  );
+  return `oah_${Buffer.from(bits).toString("base64url")}`;
+}
+
 async function keyRequest(method, url, body, key) {
   const headers = { "x-oa-key": key };
   if (body !== undefined) headers["content-type"] = "application/json";
@@ -2195,30 +2279,67 @@ async function commandKeys(sub, rest, flags) {
     );
   }
   const base = `${keysUrl}/api/keys`;
-  const ownerKeyBound = () =>
-    bindSecret(
-      ownerKey(),
-      recorded ? hostOf(recorded) : hostOf(keysUrl),
-      "owner key",
-      recorded
-        ? undefined
-        : () => writeFileSync(hostFile, `${keysUrl}\n`, { mode: 0o600 }),
-    );
+  // The value this command sends: asks GET /api/key once with the header
+  // key; only if the server does not know it yet (before owner-migrate) is
+  // the raw owner key tried. Both may go only to the owner host.
+  const ownerKeyBound = async () => {
+    const raw = ownerKey();
+    const bind = (value, what) =>
+      bindSecret(
+        value,
+        recorded ? hostOf(recorded) : hostOf(keysUrl),
+        what,
+        recorded
+          ? undefined
+          : () => writeFileSync(hostFile, `${keysUrl}\n`, { mode: 0o600 }),
+      );
+    const header = bind(await ownerHeaderKey(raw), "owner header key");
+    const isOwner = async (key) => {
+      const me = await keyRequest("GET", `${keysUrl}/api/key`, undefined, key);
+      return me.status === 200 && me.json.role === "owner";
+    };
+    if (await isOwner(header)) return header;
+    const plain = bind(raw, "owner key");
+    if (await isOwner(plain)) return plain;
+    fail(`the server at ${keysUrl} does not accept this owner key`);
+  };
   if (sub === "create") {
-    const groups = (flags.group ?? "")
-      .split(",")
-      .map((g) => g.trim())
-      .filter(Boolean);
-    if (groups.length === 0)
-      fail("keys create needs --group <name>[,<name>...]");
+    const list = (value) =>
+      (value ?? "")
+        .split(",")
+        .map((g) => g.trim())
+        .filter(Boolean);
+    const groups = list(flags.group);
+    const pages = list(flags.pages);
+    const picked = [groups.length > 0, pages.length > 0, !!flags.all];
+    if (picked.filter(Boolean).length !== 1) {
+      fail(
+        "keys create needs one scope: --group <name>[,...], --pages <id>[,...] or --all",
+      );
+    }
+    const scope = flags.all
+      ? { all: true }
+      : pages.length
+        ? { pages }
+        : { groups };
+    const scopeText = flags.all
+      ? "all pages"
+      : (pages.length ? pages : groups).join(", ");
     if (!flags.label) fail('keys create needs --label "<who or which device>"');
+    let expiresAt;
+    if (flags.expires) {
+      const when = Date.parse(flags.expires);
+      if (!Number.isFinite(when))
+        fail("--expires needs a date, e.g. 2027-01-31");
+      expiresAt = new Date(when).toISOString();
+    }
     const out = flags.out ? resolve(flags.out) : null;
     if (out && existsSync(out))
       fail(`${out} already exists; not overwriting it`);
     if (!out && spawnSync("which", ["pbcopy"]).status !== 0) {
       fail("no clipboard (pbcopy) here; pass --out <file> to save the key");
     }
-    const owner = ownerKeyBound();
+    const owner = await ownerKeyBound();
     const key = newAccessKey();
     // Hand the value over first, then register it. If the hand-over fails,
     // nothing is registered; if registering fails or the CLI exits for any
@@ -2253,7 +2374,13 @@ async function commandKeys(sub, rest, flags) {
     const { status, json } = await keyRequest(
       "POST",
       base,
-      { label: flags.label, groups, keyHash: sha256(key) },
+      {
+        label: flags.label,
+        role: flags.role ?? "viewer",
+        scope,
+        keyHash: sha256(key),
+        ...(expiresAt ? { expiresAt } : {}),
+      },
       owner,
     );
     if (status !== 201) {
@@ -2264,8 +2391,8 @@ async function commandKeys(sub, rest, flags) {
     registered = true;
     console.log(
       out
-        ? `key ${json.id} (${groups.join(", ")}) written to ${out} (mode 600).`
-        : `key ${json.id} (${groups.join(", ")}) copied to the clipboard.`,
+        ? `key ${json.id} (${scopeText}) written to ${out} (mode 600).`
+        : `key ${json.id} (${scopeText}) copied to the clipboard.`,
     );
     console.log(
       "Give it to its holder privately; they paste it once on any key-gated page.",
@@ -2277,7 +2404,7 @@ async function commandKeys(sub, rest, flags) {
       "GET",
       base,
       undefined,
-      ownerKeyBound(),
+      await ownerKeyBound(),
     );
     if (status !== 200)
       fail(`keys list failed (${status}): ${json.error ?? "unknown error"}`);
@@ -2286,12 +2413,54 @@ async function commandKeys(sub, rest, flags) {
         [
           k.id,
           k.label,
-          k.groups.join(","),
+          k.role ?? "viewer",
+          k.scope
+            ? "all" in k.scope
+              ? "all"
+              : "pages" in k.scope
+                ? `pages:${k.scope.pages.join(",")}`
+                : `groups:${k.scope.groups.join(",")}`
+            : k.groups.join(","),
           k.createdAt,
-          k.revokedAt ? `revoked ${k.revokedAt}` : "active",
+          k.revokedAt
+            ? `revoked ${k.revokedAt}`
+            : k.expiresAt
+              ? `expires ${k.expiresAt}`
+              : "active",
         ].join("\t"),
       );
     }
+    return;
+  }
+  if (sub === "owner-migrate") {
+    // Writes an owner record for this machine's owner key: the SHA-256 of
+    // its header key. Sent with the raw key, which the server still knows by
+    // OWNER_KEY_SHA256; from then on the raw key and the secret are refused.
+    const owner = await ownerKeyBound();
+    const header = await ownerHeaderKey(ownerKey());
+    if (owner === header) {
+      console.log(
+        "already done: the server knows this owner key's header key.",
+      );
+      return;
+    }
+    const { status, json } = await keyRequest(
+      "POST",
+      base,
+      { label: flags.label ?? "owner", role: "owner", keyHash: sha256(header) },
+      owner,
+    );
+    if (status !== 201)
+      fail(
+        `keys owner-migrate failed (${status}): ${json.error ?? "unknown error"}`,
+      );
+    console.log(
+      `owner record ${json.id} written; the same owner key keeps working, and the OWNER_KEY_SHA256 secret is no longer accepted.`,
+    );
+    return;
+  }
+  if (sub === "wrap-passwords") {
+    await wrapPasswords(keysUrl, ownerKeyBound, flags);
     return;
   }
   if (sub === "revoke") {
@@ -2300,7 +2469,7 @@ async function commandKeys(sub, rest, flags) {
       "DELETE",
       `${base}/${encodeURIComponent(rest[0])}`,
       undefined,
-      ownerKeyBound(),
+      await ownerKeyBound(),
     );
     if (status !== 200)
       fail(`keys revoke failed (${status}): ${json.error ?? "unknown error"}`);
@@ -2310,7 +2479,110 @@ async function commandKeys(sub, rest, flags) {
     return;
   }
   fail(
-    "usage: artifact.mjs keys owner-init | create --group g --label l [--out file] | list | revoke <id>",
+    "usage: artifact.mjs keys owner-init | owner-migrate | create (--group g | --pages id,... | --all) --label l [--expires date] [--out file] | list | revoke <id> | wrap-passwords --credentials <file>[,<file>...] [--apply]",
+  );
+}
+
+// One-time: give the owner's copy of the page key (ownerWrap) to password
+// pages published before ownerWrap existed. Reads the passwords from the
+// credentials files named with --credentials (never a default path), checks
+// each one decrypts its page, and with --apply adds ownerWrap via PATCH.
+// Prints page ids and counts only, never a password or key.
+async function wrapPasswords(keysUrl, ownerKeyBound, flags) {
+  const files = (flags.credentials ?? "")
+    .split(",")
+    .map((f) => f.trim())
+    .filter(Boolean);
+  if (files.length === 0) {
+    fail("keys wrap-passwords needs --credentials <file>[,<file>...]");
+  }
+  const owner = await ownerKeyBound();
+  const ownerValue = ownerKey();
+  const passwords = new Map();
+  for (const file of files) {
+    const value = readJson(resolve(file), {});
+    for (const [id, password] of Object.entries(value.passwords ?? {})) {
+      if (typeof password === "string" && password !== "") {
+        passwords.set(id, password);
+      }
+    }
+  }
+  const counts = {
+    wrapped: 0,
+    ready: 0,
+    already: 0,
+    notFound: 0,
+    wrongPassword: 0,
+  };
+  const lists = { notFound: [], wrongPassword: [] };
+  for (const [id, password] of passwords) {
+    const page = `${keysUrl}/api/artifacts/${encodeURIComponent(id)}`;
+    const meta = await keyRequest("GET", page, undefined, owner);
+    if (meta.status !== 200 || !meta.json.encrypted) {
+      counts.notFound++;
+      lists.notFound.push(id);
+      continue;
+    }
+    const version = meta.json.version;
+    const raw = await keyRequest(
+      "GET",
+      `${page}/raw?v=${version}`,
+      undefined,
+      owner,
+    );
+    const envelope = raw.status === 200 ? raw.json : null;
+    if (!envelope?.salt) {
+      counts.notFound++;
+      lists.notFound.push(id);
+      continue;
+    }
+    if (envelope.ownerWrap) {
+      counts.already++;
+      continue;
+    }
+    let key;
+    try {
+      key = await pageKeyFor(
+        password,
+        fromBase64(envelope.salt),
+        envelope.iterations,
+      );
+      await webcrypto.subtle.decrypt(
+        { name: "AES-GCM", iv: fromBase64(envelope.iv) },
+        key,
+        fromBase64(envelope.ciphertext),
+      );
+    } catch {
+      counts.wrongPassword++;
+      lists.wrongPassword.push(id);
+      continue;
+    }
+    if (!flags.apply) {
+      counts.ready++;
+      console.log(`${id}\tready`);
+      continue;
+    }
+    const ownerWrap = await ownerWrapFor(key, envelope.salt, ownerValue);
+    const patched = await keyRequest(
+      "PATCH",
+      page,
+      { ownerWrap, version },
+      owner,
+    );
+    if (patched.status === 200) {
+      counts.wrapped++;
+      console.log(`${id}\twrapped (v${version})`);
+    } else {
+      counts.notFound++;
+      lists.notFound.push(id);
+    }
+  }
+  for (const id of lists.notFound)
+    console.log(`${id}\tskipped: not found or not a password page`);
+  for (const id of lists.wrongPassword)
+    console.log(`${id}\tskipped: the saved password does not open it`);
+  console.log(
+    `pages: ${passwords.size}; ${flags.apply ? `wrapped ${counts.wrapped}` : `ready ${counts.ready} (dry run; add --apply to write)`}; already wrapped ${counts.already}; not found ${counts.notFound}; wrong password ${counts.wrongPassword}`,
   );
 }
 
@@ -2344,8 +2616,14 @@ commands:
   logout               remove the stored API key from credentials.json
   whoami               print the authenticated SaaS user for the current API key
   keys owner-init      make the owner access key (0600 file) and print its SHA-256
-  keys create --group g[,g2] --label l [--out file]
+  keys owner-migrate   write an owner record for this machine's owner key; the
+                       OWNER_KEY_SHA256 secret is refused after that
+  keys create (--group g[,g2] | --pages id[,id2] | --all) --label l
+              [--expires 2027-01-31] [--out file]
                        register a viewer key; value goes to the file or clipboard
+  keys wrap-passwords --credentials <file>[,<file>] [--apply]
+                       one-time: let the owner key open old password pages;
+                       a dry run without --apply; prints ids and counts only
   keys list | keys revoke <id>
                        manage viewer keys (owner key from OPEN_ARTIFACTS_OWNER_KEY
                        or ~/.config/open-artifacts/owner-key)
@@ -2406,6 +2684,12 @@ async function main() {
       visibility: { type: "string" },
       org: { type: "string" },
       group: { type: "string" },
+      pages: { type: "string" },
+      all: { type: "boolean" },
+      role: { type: "string" },
+      expires: { type: "string" },
+      credentials: { type: "string" },
+      apply: { type: "boolean" },
       out: { type: "string" },
       provider: { type: "string" },
       port: { type: "string" },

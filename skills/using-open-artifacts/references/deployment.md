@@ -148,16 +148,51 @@ or the clipboard, never the terminal):
 
 ```sh
 node "$ARTIFACT_CLI" keys create --group team --label "Anna laptop" [--out anna.key]
+node "$ARTIFACT_CLI" keys create --pages <id>,<id> --label "Client" --expires 2027-01-31
+node "$ARTIFACT_CLI" keys create --all --label "Reviewer"   # every page except private ones
 node "$ARTIFACT_CLI" keys list
 node "$ARTIFACT_CLI" keys revoke <id>    # stops on the next request
 ```
 
+Every key is one record in D1 `access_keys`: SHA-256 hash, role, scope, label,
+created, expires, revoked. Roles today are `owner` and `viewer`; `admin` and
+`editor` are refused until they are defined. An expired or revoked key gets 401.
+
+The owner key is never sent once it is moved. From it, HKDF-SHA256 (salt
+`open-artifacts`) makes two separate keys: the header key `oah_…` (info
+`oa-owner-header-v1`), which browsers and the CLI send in `X-OA-Key`, and the
+wrap key (info `oa-owner-wrap-v1`) for password pages. A captured header
+cannot open a password page.
+
+`OWNER_KEY_SHA256` (SHA-256 of the raw owner key) is the owner until an owner
+record exists. Move it once with `keys owner-migrate`: it writes a record for
+the header key, sent with the raw key the secret still knows. After that the
+raw key and the secret are refused. While the secret is the only owner, the
+server refuses any other owner record; an owner key cannot expire; the last
+owner key cannot be revoked. A browser that saved the raw owner key earlier
+sends it once more after the move, then switches to the header key; to avoid
+even that, "Forget key" and paste it again.
+
 `<instance>/a/` lists the pages a saved key opens (the owner key: every
-page; a viewer key: its groups' pages). Without a key it lists nothing.
+page; a viewer key: the pages in its scope). Without a key it lists nothing.
+
+The owner key also opens password pages. When the CLI that publishes a
+password page holds the owner key, it stores `ownerWrap`: the page key,
+encrypted with a key derived (HKDF) from the owner key. The owner's browser
+decrypts the page itself; the server still holds only ciphertext. For pages
+published before this, run once (a dry run without `--apply`; prints only ids
+and counts):
+
+```sh
+node "$ARTIFACT_CLI" keys wrap-passwords --credentials <project>/.artifacts/credentials.json [--apply]
+```
+
+A leaked owner key opens every page, including every password page. After a
+new owner key, run `wrap-passwords` again.
 
 Wrong keys are limited to 20 per minute per IP by the `KEY_LIMITER`
-rate-limit binding in `wrangler.jsonc`. Password-protected pages are not
-affected by keys: they still need their password. A page cannot be both
+rate-limit binding in `wrangler.jsonc`. Viewer keys do not open
+password-protected pages: they still need their password. A page cannot be both
 key-gated and password-protected (a browser could never open it); the CLI and
 the server refuse that pair.
 

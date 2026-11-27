@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -15,6 +16,7 @@ import { platform, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { viewerOwnerDecrypt } from "./owner-decrypt.js";
 
 function buildCliLoginUrl(
   apiUrl: string,
@@ -234,6 +236,7 @@ function cleanEnv(): NodeJS.ProcessEnv {
   delete env.CLAUDE_PROJECT_DIR;
   delete env.OPEN_ARTIFACTS_API_KEY;
   delete env.OPEN_ARTIFACTS_TOKEN;
+  delete env.OPEN_ARTIFACTS_OWNER_KEY;
   delete env.OPEN_ARTIFACTS_NO_BROWSER;
   return env;
 }
@@ -2585,6 +2588,50 @@ describe("Recipe publishing", () => {
     expect(ignore).toContain(".artifacts/recipes.local/");
     expect(ignore).toContain(".artifacts/fragments.local/");
     expect(readFileSync(recipePath, "utf8")).not.toContain("correct horse");
+  });
+
+  it("adds the owner's copy of the page key only when an owner key is here", async () => {
+    const { recipePath } = writeRecipe("secret-owner", {
+      local: true,
+      encrypted: true,
+    });
+    const owner = `oak_test_${randomBytes(16).toString("hex")}`;
+    await run(["create", recipePath], {
+      env: {
+        OPEN_ARTIFACTS_PASSWORD_REPORT_PASSWORD: "correct horse",
+        OPEN_ARTIFACTS_OWNER_KEY: owner,
+      },
+    });
+    const body = requests[0].body as {
+      content: string;
+      encrypted: {
+        salt: string;
+        iv: string;
+        iterations: number;
+        ownerWrap: { iv: string; key: string };
+      };
+    };
+    expect(body.encrypted.ownerWrap.iv).toHaveLength(16);
+    expect(body.encrypted.ownerWrap.key).toHaveLength(64);
+    expect(JSON.stringify(body)).not.toContain(owner);
+    const envelope = { ...body.encrypted, ciphertext: body.content };
+    expect(await viewerOwnerDecrypt(envelope, owner)).toContain(
+      "Recipe report",
+    );
+    await expect(viewerOwnerDecrypt(envelope, `${owner}x`)).rejects.toThrow();
+  });
+
+  it("sends no owner copy without an owner key", async () => {
+    const { recipePath } = writeRecipe("secret-plain", {
+      local: true,
+      encrypted: true,
+    });
+    await run(["create", recipePath], {
+      env: { OPEN_ARTIFACTS_PASSWORD_REPORT_PASSWORD: "correct horse" },
+    });
+    expect(
+      (requests[0].body.encrypted as Record<string, unknown>).ownerWrap,
+    ).toBeUndefined();
   });
 
   it("rejects encrypted Recipes outside private source directories", async () => {

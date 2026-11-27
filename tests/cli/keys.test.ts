@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, webcrypto } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -23,6 +23,28 @@ const SCRIPT = resolve(
 );
 const run = promisify(execFile);
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+// Same HKDF as src/keys.ts ownerHeaderKey.
+async function ownerHeader(raw: string) {
+  const te = new TextEncoder();
+  const ikm = await webcrypto.subtle.importKey(
+    "raw",
+    te.encode(raw),
+    "HKDF",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await webcrypto.subtle.deriveBits(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: te.encode("open-artifacts"),
+      info: te.encode("oa-owner-header-v1"),
+    },
+    ikm,
+    256,
+  );
+  return `oah_${Buffer.from(bits).toString("base64url")}`;
+}
 
 type Seen = {
   method: string;
@@ -46,6 +68,13 @@ function readBody(req: IncomingMessage): Promise<string> {
 beforeAll(async () => {
   server = createServer(async (req, res) => {
     const raw = await readBody(req);
+    if (req.method === "GET" && req.url === "/api/key") {
+      // The CLI's owner-key check (which header the server knows); not
+      // recorded in seen. Any key is the owner here.
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ role: "owner" }));
+      return;
+    }
     seen.push({
       method: req.method ?? "",
       url: req.url ?? "",
@@ -225,12 +254,14 @@ describe("artifact.mjs keys", () => {
     expect(seen[0]).toMatchObject({
       method: "POST",
       url: "/api/keys",
-      key: owner,
+      // The header key, never the raw owner key (the mock accepts it).
+      key: await ownerHeader(owner),
       auth: undefined,
     });
     expect(seen[0].body).toEqual({
       label: "Anna",
-      groups: ["team", "client-a"],
+      role: "viewer",
+      scope: { groups: ["team", "client-a"] },
       keyHash: sha(value),
     });
     expect(out.stdout + out.stderr).not.toContain(value);
@@ -280,7 +311,7 @@ describe("artifact.mjs keys", () => {
     expect(seen[0]).toMatchObject({
       method: "GET",
       url: "/api/keys",
-      key: owner,
+      key: await ownerHeader(owner),
     });
     expect(out.stdout).toContain("k1");
     expect(out.stdout).toContain("Anna");
@@ -309,7 +340,7 @@ describe("secrets go only to a host the owner chose", () => {
     });
     expect(out.code, out.stderr).toBe(0);
     expect(seen).toHaveLength(1);
-    expect(seen[0].key).toBe(owner);
+    expect(seen[0].key).toBe(await ownerHeader(owner));
   });
 
   it("the owner key is refused when only a project config names a host", async () => {
@@ -339,8 +370,9 @@ describe("secrets go only to a host the owner chose", () => {
     });
     expect(out.code).not.toBe(0);
     expect(out.stderr).toContain("redirect");
+    // The first request (the owner-key check) is already refused.
     expect(seen).toHaveLength(1);
-    expect(seen[0].url).toBe("/redirect/api/keys");
+    expect(seen[0].url).toBe("/redirect/api/key");
   });
 
   it("does not follow a redirect with the create token", async () => {
@@ -653,12 +685,13 @@ describe("round 3: no guessed hosts", () => {
     expect(seen).toHaveLength(0);
   });
 
-  it("owner key: the host is recorded only after an accepted call", async () => {
+  it("owner key: the host is recorded only after the server accepts it", async () => {
     rmSync(ownerHostFile());
     const owner = {
       OPEN_ARTIFACTS_OWNER_KEY: "oak_owner_kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
     };
-    await cli(["keys", "revoke", "nope", "--api", apiUrl], owner);
+    // A refused call (a redirect) records nothing.
+    await cli(["keys", "revoke", "nope", "--api", `${apiUrl}/redirect`], owner);
     expect(existsSync(ownerHostFile())).toBe(false);
     const out = await cli(["keys", "list", "--api", apiUrl], owner);
     expect(out.code, out.stderr).toBe(0);

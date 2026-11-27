@@ -7,10 +7,18 @@ export const MAX_LABEL_LENGTH = 60;
 export const MIN_KDF_ITERATIONS = 1_000;
 export const MAX_KDF_ITERATIONS = 10_000_000;
 
+// ownerWrap: the page's AES key, encrypted (AES-GCM) with a key the owner's
+// browser derives from the owner key (HKDF). Optional; ciphertext only.
+export interface OwnerWrap {
+  iv: string;
+  key: string;
+}
+
 export interface EncryptionParams {
   salt: string;
   iv: string;
   iterations: number;
+  ownerWrap?: OwnerWrap;
 }
 
 export interface CreateInput {
@@ -201,7 +209,25 @@ function validateEncryption(raw: unknown): Validated<EncryptionParams> {
       `encrypted.iterations must be an integer between ${MIN_KDF_ITERATIONS} and ${MAX_KDF_ITERATIONS}`,
     );
   }
-  return { ok: true, value: { salt, iv, iterations } };
+  const ownerWrap = (raw as Record<string, unknown>).ownerWrap;
+  if (ownerWrap === undefined) {
+    return { ok: true, value: { salt, iv, iterations } };
+  }
+  const wrap = validateOwnerWrap(ownerWrap);
+  if (!wrap.ok) return wrap;
+  return { ok: true, value: { salt, iv, iterations, ownerWrap: wrap.value } };
+}
+
+// 12-byte IV and a 32-byte key + 16-byte tag, both base64.
+export function validateOwnerWrap(raw: unknown): Validated<OwnerWrap> {
+  const { iv, key } = (raw ?? {}) as Record<string, unknown>;
+  if (typeof iv !== "string" || iv.length !== 16 || !BASE64.test(iv)) {
+    return invalid("ownerWrap.iv must be 12 bytes of base64");
+  }
+  if (typeof key !== "string" || key.length !== 64 || !BASE64.test(key)) {
+    return invalid("ownerWrap.key must be 48 bytes of base64");
+  }
+  return { ok: true, value: { iv, key } };
 }
 
 interface CommonFields {
