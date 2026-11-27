@@ -36,7 +36,7 @@ describe("access-key scripts parse", () => {
         nonce: "bm9uY2U=",
       });
       expect(parseInline(html)).toBeGreaterThan(3);
-      expect(html).toContain("Forget key");
+      expect(html).not.toContain("Forget key");
     }
   });
 

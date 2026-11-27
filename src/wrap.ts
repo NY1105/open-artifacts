@@ -232,6 +232,11 @@ img,video,canvas{max-width:100%}
 .oa-header .oa-header-title{display:flex;align-items:center;flex:1;min-width:0;font-size:.8rem;font-weight:600;line-height:1.5;letter-spacing:-.01em;margin:0;color:var(--oa-fg);white-space:nowrap}
 .oa-header .oa-header-title .oa-header-fav{display:grid;place-items:center;flex-shrink:0;width:1.25rem;height:1.25rem;margin-right:.375rem;font-size:1em;line-height:1}
 .oa-header .oa-header-title .oa-header-title-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.oa-header-back{display:inline-flex;align-items:center;gap:.25rem;flex-shrink:0;min-height:28px;padding:.2rem .5rem .2rem .35rem;border-radius:6px;color:var(--oa-muted);font-size:.75rem;line-height:1;text-decoration:none;transition:color .15s,background .15s}
+.oa-header-back svg{display:block;width:14px;height:14px}
+.oa-header-back:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
+@media (hover:hover) and (pointer:fine){.oa-header-back:hover{color:var(--oa-fg);background:color-mix(in oklab,var(--oa-fg),transparent 90%)}}
+@media (pointer:coarse){.oa-header-back{min-height:44px}}
 .oa-header-overflow{display:flex;align-items:center;min-width:0}
 .oa-header-panel{display:flex;align-items:center;gap:.75rem;min-width:0}
 .oa-header-control-label,.oa-header-action-label{display:none}
@@ -277,9 +282,6 @@ img,video,canvas{max-width:100%}
 .oa-header-panel .oa-brand{width:100%;min-height:36px;padding:.375rem}
 .oa-header-panel [data-oa-header-secondary]{justify-content:flex-start;gap:.5rem;width:100%;height:36px;padding:0 .375rem}
 .oa-header-panel .oa-cm-toggle,.oa-header-panel #oa-theme-toggle{justify-content:flex-start;gap:.5rem;width:100%;height:36px;padding:0 .375rem}
-.oa-header-panel .oa-account-slot{width:100%;margin:0}
-.oa-header-panel .oa-account-btn{justify-content:flex-start;width:100%;height:36px;padding-inline:.375rem;border-radius:4px}
-.oa-header-panel .oa-account-menu{position:static;width:100%;margin-top:.25rem;padding:.25rem 0 0;border:0;border-top:1px solid var(--oa-border);border-radius:0;box-shadow:none}
 }
 `;
 
@@ -479,6 +481,9 @@ const DONE_CHECK_SVG =
 // Horizontal three-dot "more" control (reference card UI).
 const MORE_DOTS_SVG =
   '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>';
+// Back arrow for the "Pages" link to the directory.
+const BACK_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M15 18l-6-6 6-6"/></svg>';
 // Filter control in the drawer head (sits left of the close button).
 const FILTER_SVG =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M4 6h16M7 12h10M10 18h4"/></svg>';
@@ -564,6 +569,7 @@ function headerHtml(
   visibility: Visibility = "public",
   liveEnabled = false,
   handoffEnabled = false,
+  directoryLink = true,
 ): string {
   // A primary brand (BRAND_NAME) always names itself and links its own root,
   // ignoring BRAND_URL; a self-hoster without BRAND_NAME shows the neutral
@@ -612,6 +618,7 @@ function headerHtml(
   // comments and theme, then the account slot and brand at the far edge.
   const header = `<header class="oa-header">
   <div class="oa-header-title-group">
+    ${directoryLink ? `<a class="oa-header-back" href="/a/" title="All pages">${BACK_SVG}<span>Pages</span></a>` : ""}
     <span class="oa-header-title" title="${escapeHtml(title)}"><span class="oa-header-fav" aria-hidden="true">${escapeHtml(favicon)}</span><span class="oa-header-title-text">${escapeHtml(title)}</span></span>
   </div>
   <div class="oa-header-overflow">
@@ -620,7 +627,6 @@ function headerHtml(
       ${secondaryControls}
       ${comments}
       ${theme}
-      <span id="oa-account-slot" class="oa-account-slot"></span>
       ${chip}
     </div>
   </div>
@@ -878,19 +884,11 @@ const HEADER_SCRIPT = `
   var panel=document.getElementById('oa-header-panel');
   if(!root||!button||!panel)return;
   function hasControls(){
-    for(var i=0;i<panel.children.length;i++){
-      var child=panel.children[i];
-      if(child.id!=='oa-account-slot'||child.children.length>0)return true;
-    }
-    return false;
+    return panel.children.length>0;
   }
   function close(restore){
     root.removeAttribute('data-open');
     button.setAttribute('aria-expanded','false');
-    var accountButton=panel.querySelector('.oa-account-btn');
-    var accountMenu=panel.querySelector('.oa-account-menu');
-    if(accountMenu)accountMenu.hidden=true;
-    if(accountButton)accountButton.setAttribute('aria-expanded','false');
     if(restore&&!button.hidden)button.focus();
   }
   function sync(){
@@ -909,7 +907,7 @@ const HEADER_SCRIPT = `
   });
   panel.addEventListener('click',function(e){
     var action=e.target.closest&&e.target.closest('button,a');
-    if(action&&!action.classList.contains('oa-account-btn'))close(false);
+    if(action)close(false);
   });
   document.addEventListener('click',function(e){if(!root.contains(e.target))close(false)});
   document.addEventListener('keydown',function(e){if(e.key==="Escape"&&root.hasAttribute('data-open'))close(true)});
@@ -1068,23 +1066,6 @@ const HOST_FRAME_CSS = `
 @keyframes oa-loading-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.oa-loading-spin{animation:none;border-top-color:var(--oa-muted)}}
 .oa-live-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-`;
-
-// Header slot styles. The slot stays empty until a later feature fills it;
-// the button/menu rules are the shared chip pattern for that content.
-const ACCOUNT_CSS = `
-.oa-account-slot{position:relative;display:inline-flex;align-items:center;flex-shrink:0;min-height:28px}
-.oa-account-slot:empty{display:none}
-.oa-account-btn{position:relative;display:inline-flex;align-items:center;gap:.4rem;height:28px;padding:0 .35rem 0 .3rem;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--oa-fg);font:inherit;font-size:.75rem;line-height:1;cursor:pointer;transition:color .15s,background .15s}
-.oa-account-btn:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
-.oa-account-btn:active{transform:translateY(1px)}
-@media (hover:hover) and (pointer:fine){.oa-account-btn:hover{background:color-mix(in oklab,var(--oa-fg),transparent 90%)}}
-.oa-account-name{max-width:8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.oa-account-menu{position:absolute;top:calc(100% + 4px);right:0;min-width:9rem;padding:.25rem;border:1px solid var(--oa-border);border-radius:6px;background:var(--oa-bg);box-shadow:0 4px 12px -2px color-mix(in oklab,var(--oa-fg),transparent 78%);z-index:2147483646}
-.oa-account-menu[hidden]{display:none}
-.oa-account-menu a,.oa-account-menu button{display:block;width:100%;text-align:left;padding:.375rem .5rem;border:0;border-radius:4px;background:none;color:var(--oa-fg);font:inherit;font-size:.78rem;cursor:pointer;text-decoration:none}
-.oa-account-menu a:focus-visible,.oa-account-menu button:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
-@media (hover:hover) and (pointer:fine){.oa-account-menu a:hover,.oa-account-menu button:hover{background:color-mix(in oklab,var(--oa-fg),transparent 94%)}}
 `;
 
 export interface FrameDocumentOptions {
@@ -2434,7 +2415,7 @@ export function hostShell(options: HostShellOptions): string {
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(ogDescription)}">
 <meta name="twitter:image" content="${escapeHtml(ogImage)}">
-<style>${RESET_CSS}${TOAST_CSS}${COMMENTS_CSS}${liveEnabled || handoffEnabled ? DOCK_CSS : ""}${liveEnabled ? LIVE_CSS : ""}${handoffEnabled ? HANDOFF_CSS : ""}${ACCOUNT_CSS}${KEY_CHIP_CSS}${HOST_FRAME_CSS}</style>
+<style>${RESET_CSS}${TOAST_CSS}${COMMENTS_CSS}${liveEnabled || handoffEnabled ? DOCK_CSS : ""}${liveEnabled ? LIVE_CSS : ""}${handoffEnabled ? HANDOFF_CSS : ""}${HOST_FRAME_CSS}</style>
 </head>
 <body>
 <div class="oa-toast-container" id="oa-toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -4006,59 +3987,27 @@ async function oaPrepareKey(raw,rawFailed){
 }
 `;
 
-// Access-key chip (src/keys.ts). When this browser holds a saved key, the
-// header slot shows "Key: <role or groups>" and a menu with "Forget key".
-// The key is read from localStorage on this (host) origin only and sent only
-// in the X-OA-Key header to same-origin /api/key. The artifact frame is an
+// Saved access key (src/keys.ts). The page shows nothing about it: no label,
+// no menu. This script only re-checks a saved key against same-origin
+// /api/key and, for an owner key saved before "keys owner-migrate", switches
+// it to the header key. The key is read from localStorage on this (host)
+// origin only and sent only in the X-OA-Key header. The artifact frame is an
 // opaque-origin sandbox and can reach neither.
 const KEY_CHIP_SCRIPT = `${KEY_PREPARE_JS}
 (function(){
-  var slot=document.getElementById('oa-account-slot');
-  if(!slot)return;
   var KEY='oa-key';
   function getKey(){try{return localStorage.getItem(KEY)}catch(e){return null}}
-  function forget(){try{localStorage.removeItem(KEY);localStorage.removeItem('oa-owner-key')}catch(e){}}
-  function sync(){if(window.__oaSyncHeaderOverflow)window.__oaSyncHeaderOverflow();}
-  function render(){
-    slot.textContent='';
+  function check(){
     var key=getKey();
-    if(!key){sync();return;}
-    var btn=document.createElement('button');btn.type='button';btn.id='oa-key-button';btn.className='oa-account-btn';
-    btn.setAttribute('aria-haspopup','menu');btn.setAttribute('aria-expanded','false');btn.setAttribute('aria-controls','oa-key-menu');
-    var name=document.createElement('span');name.className='oa-account-name';name.textContent='Key';
-    btn.appendChild(name);
-    var menu=document.createElement('div');menu.id='oa-key-menu';menu.className='oa-account-menu';menu.setAttribute('role','menu');menu.hidden=true;
-    var drop=document.createElement('button');drop.type='button';drop.setAttribute('role','menuitem');drop.textContent='Forget key';
-    drop.addEventListener('click',function(){forget();if(document.getElementById('oa-key-form'))location.reload();else render();});
-    menu.appendChild(drop);
-    function close(){menu.hidden=true;btn.setAttribute('aria-expanded','false');}
-    btn.addEventListener('click',function(e){e.stopPropagation();var open=menu.hidden;menu.hidden=!open;btn.setAttribute('aria-expanded',String(open));});
-    menu.addEventListener('keydown',function(e){if(e.key==='Escape'){e.stopPropagation();close();btn.focus();}});
-    btn.addEventListener('keydown',function(e){if(e.key==='Escape'&&!menu.hidden){e.stopPropagation();close();}});
-    document.addEventListener('click',close);
-    slot.appendChild(btn);slot.appendChild(menu);sync();
+    if(!key)return;
     fetch('/api/key',{headers:{"x-oa-key":key},cache:'no-store'}).then(function(r){
-      if(r.status===401){
-        name.textContent='Key: not valid';
-        // An owner key saved before "keys owner-migrate": switch it to the header key.
-        oaPrepareKey(key,true).then(function(next){if(next!==key){try{localStorage.setItem(KEY,next)}catch(e){}render();}});
-        return null;
-      }
-      return r.ok?r.json():null;
-    }).then(function(me){
-      if(!me)return;
-      var s=me.scope||{};
-      name.textContent=me.role==='owner'?'Key: owner':s.all?'Key: all pages':s.pages?'Key: '+s.pages.length+(s.pages.length===1?' page':' pages'):'Key: '+(me.groups||[]).join(', ');
+      if(r.status!==401)return;
+      oaPrepareKey(key,true).then(function(next){if(next!==key){try{localStorage.setItem(KEY,next)}catch(e){}check();}});
     }).catch(function(){});
   }
-  window.__oaKeyChip=render;
-  render();
+  window.__oaKeyChip=check;
+  check();
 })();
-`;
-
-// Header panel (narrow screens): let the key chip's menu wrap under its button.
-const KEY_CHIP_CSS = `
-@media (max-width:52rem){.oa-header-panel .oa-account-slot{flex-wrap:wrap}.oa-header-panel .oa-account-menu{min-width:0}}
 `;
 
 // Client-side splicing of artifact content into a frameDocument() template,
@@ -4274,7 +4223,7 @@ input.focus();
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(ogDescription)}">
 <meta name="twitter:image" content="${escapeHtml(ogImage)}">
-<style>${RESET_CSS}${UNLOCK_CSS}${COMMENTS_CSS}${ACCOUNT_CSS}${KEY_CHIP_CSS}</style>
+<style>${RESET_CSS}${UNLOCK_CSS}${COMMENTS_CSS}</style>
 </head>
 <body>
 ${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, artifactId, openCommentsCount(commentsList), canManage, visibility, false)}
@@ -4551,10 +4500,10 @@ export function directoryPage(options: DirectoryPageOptions): string {
 <meta name="robots" content="noindex, nofollow">
 <title>Directory · ${escapeHtml(brand.name)}</title>
 <link rel="icon" href="${faviconDataUri("📚")}">
-<style>${RESET_CSS}${UNLOCK_CSS}${ACCOUNT_CSS}${KEY_CHIP_CSS}${DIRECTORY_CSS}</style>
+<style>${RESET_CSS}${UNLOCK_CSS}${DIRECTORY_CSS}</style>
 </head>
 <body>
-${headerHtml("📚", "Directory", brand, branded, brandUrl)}
+${headerHtml("📚", "Directory", brand, branded, brandUrl, undefined, undefined, undefined, undefined, 0, false, "public", false, false, false)}
 <main class="oa-dir">
   <div class="oa-unlock" id="oa-dir-locked">
     <form class="oa-card" id="oa-key-form">
@@ -4698,7 +4647,7 @@ form.addEventListener("submit",async function(event){
 <meta name="robots" content="noindex, nofollow">
 <title>Private page · ${escapeHtml(brand.name)}</title>
 <link rel="icon" href="${faviconDataUri("🔑")}">
-<style>${RESET_CSS}${UNLOCK_CSS}${ACCOUNT_CSS}${KEY_CHIP_CSS}</style>
+<style>${RESET_CSS}${UNLOCK_CSS}</style>
 </head>
 <body>
 ${headerHtml("🔑", "Private page", brand, branded, brandUrl)}
@@ -4706,7 +4655,7 @@ ${headerHtml("🔑", "Private page", brand, branded, brandUrl)}
   <form class="oa-card" id="oa-key-form">
     <div class="oa-emoji">🔑</div>
     <h1>This page needs an access key</h1>
-    <p id="oa-help">Ask the owner for a key. It is saved in this browser, so you only type it once. Use “Forget key” in the header to remove it.</p>
+    <p id="oa-help">Ask the owner for a key. It is saved in this browser, so you only type it once.</p>
     <label class="oa-label" for="oa-key">Access key</label>
     <input id="oa-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="oa-help oa-error" required>
     <button id="oa-submit" type="submit">Open</button>

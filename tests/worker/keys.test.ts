@@ -313,12 +313,33 @@ describe("the viewer page for a key-gated page", () => {
     expect(html).not.toContain("/login");
   });
 
-  it("every host page carries the key chip with Forget key", async () => {
+  it("host pages show no key label and no Forget key, but keep the key logic", async () => {
     for (const id of [publicPage, teamPage]) {
       const html = await (await call(`/a/${id}`)).text();
-      expect(html).toContain("Forget key");
+      expect(html).not.toContain("Forget key");
+      expect(html).not.toContain("Key: ");
+      expect(html).not.toContain("oa-key-button");
+      expect(html).not.toContain("oa-account-slot");
       expect(html).toContain('"x-oa-key"');
+      expect(html).toContain("oaPrepareKey");
     }
+  });
+
+  it("every artifact page links back to the directory", async () => {
+    const link = '<a class="oa-header-back" href="/a/"';
+    for (const id of [publicPage, teamPage]) {
+      const html = await (await call(`/a/${id}`)).text();
+      expect(html).toContain(link);
+    }
+    // The key gate (401) is also a page the viewer may land on.
+    const gate = await call(`/a/${teamPage}`);
+    expect(gate.status).toBe(401);
+    expect(await gate.text()).toContain(link);
+  });
+
+  it("the directory page itself has no link to itself", async () => {
+    const html = await (await call("/a/")).text();
+    expect(html).not.toContain('class="oa-header-back"');
   });
 
   it("password pages still ask for the password, even with the owner key", async () => {
