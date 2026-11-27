@@ -4,24 +4,31 @@ Feature: Directory of artifacts
   So that I can find a page without keeping every link
 
   Scenario: Without a key the directory is empty
-    When anyone opens /directory without a saved key
+    When anyone opens /a/ without a saved key
     Then the page shows only an "Enter key" box
     And no artifact title, id or link is in the HTML
 
   Scenario: The list comes only from the API, with a key
-    When /api/directory is called without a key or with a wrong key
+    When GET /api/artifacts is called without a key or with a wrong key
     Then it answers 401
 
   Scenario: A group key lists its group's pages only
     Given pages in groups "team" and "other", a private page and public pages
-    When the "team" key calls /api/directory
+    When the "team" key calls GET /api/artifacts
     Then only the "team" pages are listed
 
   Scenario: The owner key lists everything
-    When the owner key calls /api/directory
+    When the owner key calls GET /api/artifacts
     Then every page is listed with title, description, last update, protected flag, group and link
 
   Scenario: Search and filter
     Given the owner's list
     When the viewer types in the search box or picks a group or protection filter
     Then only matching rows stay visible
+
+  Scenario: Routes follow resources
+    When anyone opens / or /a
+    Then they are sent to the list at /a/ (302 and 308), with no key in the address
+    And the doc page is at /docs
+    And /directory and /api/directory answer 404
+    And every existing /a/{id} link still opens

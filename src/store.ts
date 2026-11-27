@@ -46,7 +46,7 @@ export interface ArtifactStore {
     ownership?: OwnershipGrant | null,
   ): Promise<ArtifactRecord>;
   get(id: string): Promise<ArtifactRecord | null>;
-  // Directory listing (src/keys.ts /api/directory), newest first.
+  // Directory listing (src/keys.ts GET /api/artifacts), newest first.
   listArtifacts(limit: number): Promise<ArtifactRecord[]>;
   findByChannel(channelHash: string): Promise<ArtifactRecord | null>;
   listVersions(id: string): Promise<VersionMeta[]>;

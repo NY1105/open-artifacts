@@ -92,7 +92,7 @@ export function canViewWithKey(
 // - answers 429 when the address sent too many wrong keys;
 // - marks the answer "private, no-store". Gated content is only ever served
 //   to a request with a key, so this covers every route that can serve it
-//   (/raw, /frame, metadata, comments, /og, directory, ...), not a list.
+//   (/raw, /frame, metadata, comments, /og, the list, ...), not a list.
 export const keyRateLimit: MiddlewareHandler<AppContext> = async (c, next) => {
   if (c.req.header(KEY_HEADER) === undefined) return next();
   if ((await keyGrant(c)).kind === "limited") {
@@ -169,10 +169,10 @@ export const keysApi = new Hono<AppContext>();
 
 export const DIRECTORY_CAP = 1000;
 
-// The directory list. Only for a valid key: the owner sees every page, a
+// GET /api/artifacts: the artifact list. Only for a valid key: the owner sees every page, a
 // viewer key sees the "org" pages of its groups. Public pages are unlisted
 // links, so they are never listed for a viewer key or without a key.
-keysApi.get("/directory", async (c) => {
+keysApi.get("/artifacts", async (c) => {
   const grant = await keyGrant(c);
   if (grant.kind !== "owner" && grant.kind !== "viewer") {
     return c.json({ error: "a valid key is required" }, 401);
