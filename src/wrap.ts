@@ -4365,6 +4365,9 @@ const DIRECTORY_CSS = `
 .oa-dir{max-width:64rem;margin:0 auto;padding:1rem .75rem 2rem}
 .oa-dir .oa-unlock{min-height:calc(100dvh - var(--oa-header-h) - 3rem)}
 .oa-dir [hidden]{display:none}
+.oa-dir-loading{display:none;min-height:calc(100dvh - var(--oa-header-h) - 3rem);align-items:center;justify-content:center;color:var(--oa-muted);font-size:.875rem}
+.oa-has-key .oa-dir-loading{display:flex}
+.oa-has-key #oa-dir-locked{display:none}
 .oa-dir-tools{display:flex;flex-wrap:wrap;gap:.6rem;margin-bottom:.75rem}
 .oa-dir-tools input,.oa-dir-tools select{height:28px;padding:0 .6rem;border:1px solid var(--oa-border);border-radius:6px;background:var(--oa-bg);color:var(--oa-fg);font:inherit;font-size:.75rem}
 .oa-dir-tools input{flex:1 1 14rem;min-width:0}
@@ -4397,6 +4400,9 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
   var locked=$("oa-dir-locked"),list=$("oa-dir-list"),rows=$("oa-dir-rows"),count=$("oa-dir-count"),empty=$("oa-dir-empty");
   var q=$("oa-dir-q"),group=$("oa-dir-group"),lock=$("oa-dir-lock");
   var data=[],cut=0;
+  // A saved key marks <html> before first paint (head script), so the key box
+  // stays hidden while the check runs. settle() ends that wait.
+  function settle(){document.documentElement.classList.remove("oa-has-key")}
   var MESSAGES={denied:"That key is not valid.",limited:"Too many wrong keys. Wait a minute, then try again.",error:"Could not reach the server. Try again."};
   function span(cls,text){var el=document.createElement("span");el.className=cls;el.textContent=text;return el}
   function ago(iso){
@@ -4448,7 +4454,7 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
     var body=await res.json();
     data=body.artifacts||[];
     cut=body.cut?body.cap:0;
-    locked.hidden=true;list.hidden=false;
+    locked.hidden=true;list.hidden=false;settle();
     fillGroups();render();q.focus();
     return "ok";
   }
@@ -4475,6 +4481,7 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
       }
       error.textContent=result==="denied"?"The key saved in this browser is not valid.":MESSAGES[result];
     }
+    settle();
     input.focus();
   })();
 })();
@@ -4501,10 +4508,12 @@ export function directoryPage(options: DirectoryPageOptions): string {
 <title>Directory · ${escapeHtml(brand.name)}</title>
 <link rel="icon" href="${faviconDataUri("📚")}">
 <style>${RESET_CSS}${UNLOCK_CSS}${DIRECTORY_CSS}</style>
+<script nonce="${nonce}">try{if(localStorage.getItem("oa-key"))document.documentElement.classList.add("oa-has-key")}catch(e){}</script>
 </head>
 <body>
 ${headerHtml("📚", "Directory", brand, branded, brandUrl, undefined, undefined, undefined, undefined, 0, false, "public", false, false, false)}
 <main class="oa-dir">
+  <div class="oa-dir-loading" id="oa-dir-loading" role="status">Loading pages…</div>
   <div class="oa-unlock" id="oa-dir-locked">
     <form class="oa-card" id="oa-key-form">
       <div class="oa-emoji">🔑</div>

@@ -105,6 +105,24 @@ describe("list page at /a/", () => {
   });
 });
 
+describe("list page with a saved key", () => {
+  it("marks the page before first paint so the key box stays hidden", async () => {
+    const html = await (await call("/a/")).text();
+    const mark = html.indexOf('classList.add("oa-has-key")');
+    expect(mark).toBeGreaterThan(-1);
+    // The mark runs in <head>, before any body content can paint.
+    expect(mark).toBeLessThan(html.indexOf("<body"));
+    expect(html).toContain('id="oa-dir-loading"');
+    expect(html).toMatch(/\.oa-has-key #oa-dir-locked\{display:none\}/);
+    // No saved key: the unmarked page still shows the key box.
+    expect(html).toContain('id="oa-key-form"');
+  });
+  it("clears the mark when the key is refused, missing or unreachable", async () => {
+    const html = await (await call("/a/")).text();
+    expect(html).toContain('classList.remove("oa-has-key")');
+  });
+});
+
 describe("GET /api/artifacts", () => {
   it("answers 401 without a key or with a wrong key", async () => {
     expect((await call("/api/artifacts")).status).toBe(401);

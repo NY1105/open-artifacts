@@ -8,6 +8,13 @@ Feature: Directory of artifacts
     Then the page shows only an "Enter key" box
     And no artifact title, id or link is in the HTML
 
+  Scenario: With a saved key the key box never shows while the check runs
+    Given a key is saved in this browser
+    When the viewer opens /a/
+    Then the first paint shows a "Loading pages" state, not the key box
+    And the list replaces it when the key is accepted
+    And the key box shows only if the saved key is refused or the server is unreachable
+
   Scenario: The list comes only from the API, with a key
     When GET /api/artifacts is called without a key or with a wrong key
     Then it answers 401
