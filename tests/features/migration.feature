@@ -25,3 +25,17 @@ Feature: In-place schema migration
     Given a migration that fails for an unexpected reason
     When a later request calls ensureSchema on the same database
     Then the migration is attempted again
+
+  # Workers isolates serve many requests. A request that awaits a Promise
+  # another request started can hang forever if that other request is gone,
+  # which took artifacts.nicholasyan.site down on every D1 route (2026-10-26).
+
+  Scenario: A stalled schema setup in one request never blocks another
+    Given one request started schema setup and that setup never finishes
+    When a second request on the same isolate touches the store
+    Then the second request completes on its own
+
+  Scenario: An up-to-date database skips the migration list
+    Given a database whose schema already matches the current SCHEMA and MIGRATIONS
+    When a fresh isolate touches the store
+    Then schema setup costs a single query instead of the full migration list

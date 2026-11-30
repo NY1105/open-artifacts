@@ -13,6 +13,13 @@ async function dropAllTables(): Promise<void> {
   await env.DB.prepare(
     "DROP INDEX IF EXISTS idx_comments_artifact_created",
   ).run();
+  await forgetSchemaVersion();
+}
+
+// Forget the applied-schema marker too, so the next ensureSchema runs the
+// full migration list instead of taking the up-to-date fast path.
+async function forgetSchemaVersion(): Promise<void> {
+  await env.DB.prepare("DROP TABLE IF EXISTS schema_meta").run();
   resetSchemaMemoForTests(env.DB);
 }
 
@@ -215,7 +222,7 @@ describe("in-place schema migration", () => {
     // column and DROP …IF EXISTS against the gone table. All are tolerated
     // silently — if the DROP COLUMN's "no such column" were not, this would
     // reject and clear the memo, and it does not throw here.
-    resetSchemaMemoForTests(env.DB);
+    await forgetSchemaVersion();
     await ensureSchemaForTests(env.DB);
     expect(await columnNames("feedback")).toEqual([]);
     expect(await columnNames("artifacts")).not.toContain("project_ref");
@@ -233,4 +240,65 @@ describe("in-place schema migration", () => {
       }),
     ).rejects.toThrow(/no such column/);
   });
+
+  it("never makes one request wait on another request's stalled setup", async () => {
+    await ensureSchemaForTests(env.DB);
+    await forgetSchemaVersion();
+
+    // One binding object, as every request in an isolate shares env.DB. While
+    // `stall` is on, statements never settle, standing in for a request whose
+    // I/O the runtime dropped mid-setup.
+    let stall = true;
+    const db = new Proxy(env.DB, {
+      get(target, prop) {
+        if (stall && prop === "prepare") return () => stalledStatement();
+        if (stall && prop === "batch") return () => new Promise(() => {});
+        const value = Reflect.get(target, prop);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    void ensureSchemaForTests(db);
+
+    stall = false;
+    const outcome = await Promise.race([
+      ensureSchemaForTests(db).then(() => "done"),
+      new Promise((resolve) => setTimeout(() => resolve("hung"), 2000)),
+    ]);
+    expect(outcome).toBe("done");
+  });
+
+  it("checks one marker row instead of re-running migrations on an up-to-date database", async () => {
+    await ensureSchemaForTests(env.DB);
+    resetSchemaMemoForTests(env.DB);
+
+    let statements = 0;
+    const counting = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop === "prepare") {
+          return (sql: string) => {
+            statements++;
+            return target.prepare(sql);
+          };
+        }
+        const value = Reflect.get(target, prop);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    await ensureSchemaForTests(counting);
+    expect(statements).toBe(1);
+  });
 });
+
+// A statement whose every terminal call returns a promise that never settles.
+function stalledStatement(): D1PreparedStatement {
+  const pending = new Promise<never>(() => {});
+  const stmt = {
+    bind: () => stmt,
+    first: () => pending,
+    run: () => pending,
+    all: () => pending,
+    raw: () => pending,
+  };
+  return stmt as unknown as D1PreparedStatement;
+}
