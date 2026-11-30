@@ -51,6 +51,13 @@
       "name": "KEY_LIMITER",
       "namespace_id": "1564",
       "simple": { "limit": 20, "period": 60 }
+    },
+    // Page-state writes from visitors (src/state-api.ts): 60 per 60 s per
+    // client IP, then 429. Owner writes are not limited.
+    {
+      "name": "STATE_LIMITER",
+      "namespace_id": "1565",
+      "simple": { "limit": 60, "period": 60 }
     }
   ],
   "observability": { "enabled": true }

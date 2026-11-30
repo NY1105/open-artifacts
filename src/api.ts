@@ -11,7 +11,12 @@ import {
   validateUpdate,
 } from "./domain";
 import { broadcastVersionIfLive } from "./live-api";
-import type { ArtifactRecord, ArtifactStore } from "./store";
+import {
+  parseStateMode,
+  STATE_MODE_ERROR,
+  STATE_PASSWORD_ERROR,
+} from "./state-api";
+import type { ArtifactRecord, ArtifactStore, StateMode } from "./store";
 import { D1R2Store } from "./store";
 import {
   generateId,
@@ -37,6 +42,9 @@ export type Bindings = Env & {
   OWNER_KEY_SHA256?: string;
   // Workers rate-limit binding for wrong access keys (wrangler.jsonc).
   KEY_LIMITER?: RateLimit;
+  // Workers rate-limit binding for page-state writes from visitors
+  // (src/state-api.ts). Unbound: no limit.
+  STATE_LIMITER?: RateLimit;
   // "1" enables the opt-in web-font surface: the /fonts proxy plus a widened
   // font-src/style-src to the CDN allowlist. The sandbox stays opaque either
   // way — the opt-in never grants allow-same-origin (R1). Absent (or any other
@@ -205,10 +213,13 @@ async function publishToChannel(
   record: ArtifactRecord,
   input: CreateInput,
   channel: string,
+  state: StateMode | null | undefined,
 ): Promise<Response> {
   if (gatedWithPassword(record.visibility, input.encrypted !== null)) {
     return c.json({ error: GATE_AND_PASSWORD_ERROR }, 400);
   }
+  const stateError = stateRefusal(state, record.stateMode, input.encrypted);
+  if (stateError) return c.json({ error: stateError }, 400);
   let snapshot: ArtifactRecord | null = record;
   let currentVersion = record.currentVersion;
   for (let attempt = 0; attempt < 3 && snapshot !== null; attempt += 1) {
@@ -224,6 +235,7 @@ async function publishToChannel(
       force: false,
     });
     if (typeof result === "number") {
+      if (state !== undefined) await store.setStateMode(snapshot.id, state);
       await broadcastVersionIfLive(c, snapshot.id, result);
       return c.json({
         id: snapshot.id,
@@ -236,6 +248,18 @@ async function publishToChannel(
     snapshot = await store.get(snapshot.id);
   }
   return c.json({ error: "version conflict", currentVersion }, 409);
+}
+
+// A password page cannot keep server state (STATE_PASSWORD_ERROR): refuse a
+// password publish that asks for state or lands on a page that has it on.
+function stateRefusal(
+  requested: StateMode | null | undefined,
+  current: StateMode | null,
+  encrypted: unknown,
+): string | null {
+  if (encrypted === null) return null;
+  const next = requested === undefined ? current : requested;
+  return next === null ? null : STATE_PASSWORD_ERROR;
 }
 
 const isChannelBindingConflict = (error: unknown): boolean =>
@@ -268,6 +292,8 @@ api.post("/artifacts", async (c) => {
   if (gatedWithPassword(grant.visibility, parsed.value.encrypted !== null)) {
     return c.json({ error: GATE_AND_PASSWORD_ERROR }, 400);
   }
+  const state = parseStateMode(body.state);
+  if (!state.ok) return c.json({ error: STATE_MODE_ERROR }, 400);
 
   const store = storeFrom(c);
 
@@ -285,9 +311,19 @@ api.post("/artifacts", async (c) => {
   if (channelRaw !== null && channelHash !== null) {
     const existing = await store.findByChannel(channelHash);
     if (existing !== null) {
-      return publishToChannel(c, store, existing, parsed.value, channelRaw);
+      return publishToChannel(
+        c,
+        store,
+        existing,
+        parsed.value,
+        channelRaw,
+        state.value,
+      );
     }
   }
+
+  const stateError = stateRefusal(state.value, null, parsed.value.encrypted);
+  if (stateError) return c.json({ error: stateError }, 400);
 
   const id = generateId();
   const writeToken = generateWriteToken();
@@ -307,8 +343,16 @@ api.post("/artifacts", async (c) => {
     if (!isChannelBindingConflict(error)) throw error;
     const winner = await store.findByChannel(channelHash);
     if (winner === null) throw error;
-    return publishToChannel(c, store, winner, parsed.value, channelRaw);
+    return publishToChannel(
+      c,
+      store,
+      winner,
+      parsed.value,
+      channelRaw,
+      state.value,
+    );
   }
+  if (state.value) await store.setStateMode(id, state.value);
 
   // Indirect access so TS does not statically resolve the check to always-true
   // when the deploy's generated Env types LIVE_DO as required (coda0). The
@@ -358,6 +402,14 @@ api.put("/artifacts/:id", async (c) => {
   ) {
     return c.json({ error: GATE_AND_PASSWORD_ERROR }, 400);
   }
+  const state = parseStateMode(body.state);
+  if (!state.ok) return c.json({ error: STATE_MODE_ERROR }, 400);
+  const stateError = stateRefusal(
+    state.value,
+    auth.record.stateMode,
+    parsed.value.encrypted,
+  );
+  if (stateError) return c.json({ error: stateError }, 400);
 
   const { baseVersion, force } = parsed.value;
   if (
@@ -383,6 +435,9 @@ api.put("/artifacts/:id", async (c) => {
       },
       409,
     );
+  }
+  if (state.value !== undefined) {
+    await store.setStateMode(auth.record.id, state.value);
   }
   // Tell staying viewers a new version landed so the host reloads in place.
   // No-ops when the deploy did not bind LIVE_DO.

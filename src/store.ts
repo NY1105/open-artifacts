@@ -22,7 +22,26 @@ export interface ArtifactRecord extends ArtifactMeta {
   ownerId: string;
   orgId: string | null;
   visibility: Visibility;
+  // Server-stored page state (src/state-api.ts). null: off for this page.
+  stateMode: StateMode | null;
 }
+
+// Who may write a page's state: "owner" (write token or owner key), "keys"
+// (also viewer keys that open the page), "public" (anyone who can open it).
+export type StateMode = "owner" | "keys" | "public";
+
+export interface StateDoc {
+  key: string;
+  // Absent only in a ?since= list for docs older than the cursor.
+  value?: unknown;
+  version: number;
+  updatedAt: string;
+}
+
+export type StateWrite =
+  | { ok: true; doc: StateDoc }
+  | { ok: false; reason: "conflict"; current: StateDoc | null }
+  | { ok: false; reason: "full" };
 
 // One record format for every key. role: "owner" | "viewer" today; the
 // column is free text so later roles need no migration (the API refuses them
@@ -147,6 +166,31 @@ export interface ArtifactStore {
     handoffId: string,
   ): Promise<string | null>;
   deleteHandoff(artifactId: string, handoffId: string): Promise<void>;
+
+  // Server-stored page state (src/state-api.ts).
+  setStateMode(id: string, mode: StateMode | null): Promise<void>;
+  // since: docs updated at or after it carry their value; older ones only
+  // key + version (the viewer's poll diff). No since: every value.
+  listState(
+    id: string,
+    options: { prefix?: string; since?: string },
+  ): Promise<StateDoc[]>;
+  getState(id: string, key: string): Promise<StateDoc | null>;
+  // ifVersion null: last write wins; 0: create only; n: only if at version n.
+  putState(
+    id: string,
+    key: string,
+    valueJson: string,
+    ifVersion: number | null,
+    maxDocs: number,
+  ): Promise<StateWrite>;
+  deleteState(
+    id: string,
+    key: string,
+    ifVersion: number | null,
+  ): Promise<
+    { ok: true } | { ok: false; reason: "conflict"; current: StateDoc | null }
+  >;
 }
 
 const SCHEMA = [
@@ -164,7 +208,8 @@ const SCHEMA = [
     updated_at TEXT NOT NULL,
     owner_id TEXT NOT NULL DEFAULT '',
     org_id TEXT,
-    visibility TEXT NOT NULL DEFAULT 'public'
+    visibility TEXT NOT NULL DEFAULT 'public',
+    state_mode TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS versions (
     artifact_id TEXT NOT NULL,
@@ -226,6 +271,16 @@ const SCHEMA = [
     role TEXT NOT NULL DEFAULT 'viewer',
     scope TEXT,
     expires_at TEXT
+  )`,
+  // Server-stored page state: one row per (page, key). Kept across
+  // versions; deleted with the page.
+  `CREATE TABLE IF NOT EXISTS page_state (
+    artifact_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (artifact_id, key)
   )`,
 ];
 
@@ -315,6 +370,16 @@ const MIGRATIONS = [
     role TEXT NOT NULL DEFAULT 'viewer',
     scope TEXT,
     expires_at TEXT
+  )`,
+  // Server-stored page state (src/state-api.ts).
+  `ALTER TABLE artifacts ADD COLUMN state_mode TEXT`,
+  `CREATE TABLE IF NOT EXISTS page_state (
+    artifact_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (artifact_id, key)
   )`,
 ];
 
@@ -466,6 +531,7 @@ interface ArtifactRow {
   owner_id: string;
   org_id: string | null;
   visibility: string;
+  state_mode: string | null;
 }
 
 function toRecord(row: ArtifactRow): ArtifactRecord {
@@ -484,6 +550,7 @@ function toRecord(row: ArtifactRow): ArtifactRecord {
     ownerId: row.owner_id ?? "",
     orgId: row.org_id ?? null,
     visibility: (row.visibility ?? "public") as Visibility,
+    stateMode: (row.state_mode ?? null) as StateMode | null,
   };
 }
 
@@ -564,6 +631,23 @@ function contentObjectBody(
   };
   return JSON.stringify(envelope);
 }
+
+// The database clock as ISO-8601 with milliseconds, like Date.toISOString().
+const DB_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
+interface StateRow {
+  key: string;
+  value: string | null;
+  version: number;
+  updated_at: string;
+}
+
+const toStateDoc = (row: StateRow): StateDoc => ({
+  key: row.key,
+  ...(row.value === null ? {} : { value: JSON.parse(row.value) }),
+  version: row.version,
+  updatedAt: row.updated_at,
+});
 
 export class D1R2Store implements ArtifactStore {
   constructor(
@@ -649,6 +733,7 @@ export class D1R2Store implements ArtifactStore {
       ownerId: grant.ownerId,
       orgId: grant.orgId,
       visibility: grant.visibility,
+      stateMode: null,
     };
   }
 
@@ -943,7 +1028,142 @@ export class D1R2Store implements ArtifactStore {
       this.db.prepare("DELETE FROM artifacts WHERE id = ?").bind(id),
       this.db.prepare("DELETE FROM comments WHERE artifact_id = ?").bind(id),
       this.db.prepare("DELETE FROM handoffs WHERE artifact_id = ?").bind(id),
+      this.db.prepare("DELETE FROM page_state WHERE artifact_id = ?").bind(id),
     ]);
+  }
+
+  async setStateMode(id: string, mode: StateMode | null): Promise<void> {
+    await ensureSchema(this.db);
+    await this.db
+      .prepare("UPDATE artifacts SET state_mode = ? WHERE id = ?")
+      .bind(mode, id)
+      .run();
+  }
+
+  async listState(
+    id: string,
+    options: { prefix?: string; since?: string },
+  ): Promise<StateDoc[]> {
+    await ensureSchema(this.db);
+    const prefix = options.prefix ?? "";
+    // ponytail: the doc cap (MAX_STATE_DOCS) bounds this list; page it if
+    // the cap grows.
+    const { results } = await this.db
+      .prepare(
+        `SELECT key, version, updated_at,
+           CASE WHEN ? IS NULL OR updated_at >= ? THEN value END AS value
+         FROM page_state
+         WHERE artifact_id = ? AND substr(key, 1, ?) = ?
+         ORDER BY key`,
+      )
+      .bind(
+        options.since ?? null,
+        options.since ?? null,
+        id,
+        prefix.length,
+        prefix,
+      )
+      .all<StateRow>();
+    return results.map(toStateDoc);
+  }
+
+  async getState(id: string, key: string): Promise<StateDoc | null> {
+    await ensureSchema(this.db);
+    const row = await this.db
+      .prepare(
+        "SELECT key, value, version, updated_at FROM page_state WHERE artifact_id = ? AND key = ?",
+      )
+      .bind(id, key)
+      .first<StateRow>();
+    return row ? toStateDoc(row) : null;
+  }
+
+  async putState(
+    id: string,
+    key: string,
+    valueJson: string,
+    ifVersion: number | null,
+    maxDocs: number,
+  ): Promise<StateWrite> {
+    await ensureSchema(this.db);
+    // updated_at comes from the database clock, not the Worker's, so every
+    // write orders on one clock (the viewer's ?since= poll relies on it).
+    let row: { version: number; updated_at: string } | null;
+    if (ifVersion !== null && ifVersion > 0) {
+      row = await this.db
+        .prepare(
+          `UPDATE page_state SET value = ?, version = version + 1, updated_at = ${DB_NOW}
+           WHERE artifact_id = ? AND key = ? AND version = ?
+           RETURNING version, updated_at`,
+        )
+        .bind(valueJson, id, key, ifVersion)
+        .first();
+    } else {
+      // One statement checks the cap and writes, so racing writers cannot
+      // push a page past it. An existing key never counts as a new doc.
+      const onConflict =
+        ifVersion === 0
+          ? "DO NOTHING"
+          : "DO UPDATE SET value = excluded.value, version = page_state.version + 1, updated_at = excluded.updated_at";
+      row = await this.db
+        .prepare(
+          `INSERT INTO page_state (artifact_id, key, value, version, updated_at)
+           SELECT ?, ?, ?, 1, ${DB_NOW}
+           WHERE EXISTS (SELECT 1 FROM page_state WHERE artifact_id = ? AND key = ?)
+              OR (SELECT COUNT(*) FROM page_state WHERE artifact_id = ?) < ?
+           ON CONFLICT (artifact_id, key) ${onConflict}
+           RETURNING version, updated_at`,
+        )
+        .bind(id, key, valueJson, id, key, id, maxDocs)
+        .first();
+    }
+    if (row) {
+      return {
+        ok: true,
+        doc: {
+          key,
+          value: JSON.parse(valueJson),
+          version: row.version,
+          updatedAt: row.updated_at,
+        },
+      };
+    }
+    const current = await this.getState(id, key);
+    // A failed insert of a missing key means the page is full; a failed
+    // ifVersion n (or a create of an existing key) is a conflict.
+    if (current === null && (ifVersion === null || ifVersion === 0)) {
+      return { ok: false, reason: "full" };
+    }
+    return { ok: false, reason: "conflict", current };
+  }
+
+  async deleteState(
+    id: string,
+    key: string,
+    ifVersion: number | null,
+  ): Promise<
+    { ok: true } | { ok: false; reason: "conflict"; current: StateDoc | null }
+  > {
+    await ensureSchema(this.db);
+    if (ifVersion === null) {
+      await this.db
+        .prepare("DELETE FROM page_state WHERE artifact_id = ? AND key = ?")
+        .bind(id, key)
+        .run();
+      return { ok: true };
+    }
+    const done = await this.db
+      .prepare(
+        "DELETE FROM page_state WHERE artifact_id = ? AND key = ? AND version = ?",
+      )
+      .bind(id, key, ifVersion)
+      .run();
+    if (done.meta.changes > 0) return { ok: true };
+    return {
+      ok: false,
+      reason: "conflict",
+      current: await this.getState(id, key),
+    };
   }
 
   async updateVisibility(

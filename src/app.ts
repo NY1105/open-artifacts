@@ -23,6 +23,7 @@ import {
 import { keyRateLimit, keysApi } from "./keys";
 import { liveApi } from "./live-api";
 import { renderOgCardPng } from "./og";
+import { stateApi } from "./state-api";
 import type { ArtifactRecord, ArtifactStore } from "./store";
 import {
   badVersionPage,
@@ -127,6 +128,8 @@ export function createApp(
   // Handoff recording routes (list/create/media/events/delete). 404 when the
   // deploy did not set OPEN_ARTIFACTS_HANDOFF=1; otherwise under /api/artifacts/:id/handoffs*.
   app.route("/api", handoffApi);
+  // Server-stored page state (oa.db). 404 unless the page opted in.
+  app.route("/api", stateApi);
   app.route("/api", api);
 
   // The root opens the artifact list; the doc page lives at /docs.

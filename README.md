@@ -119,6 +119,7 @@ Local development: `pnpm dev` (state persists in `.wrangler/state`).
 | Link previews | Every page emits OpenGraph + Twitter tags (title, description, image). `GET /og/:id` returns a 1200x630 PNG card rasterized on the edge with `@resvg/resvg-wasm` from an embedded Inter subset — a real raster crawlers render (they ignore SVG), self-contained with no external requests. |
 | Passwords | The CLI encrypts locally: PBKDF2-HMAC-SHA256 (600k iterations) + AES-256-GCM. The server stores only `{salt, iv, ciphertext}`. The viewer serves an unlock shell that decrypts in the browser and renders the result inside a sandboxed iframe. The password never leaves the client. When the publishing CLI holds the owner key, it also stores `ownerWrap` (the page key, encrypted with a key derived from the owner key), so a browser with the saved owner key opens the page without the password. Only one publisher (the owner's machine) is assumed; a second publisher would need a public-key version of `ownerWrap`. |
 | Auto-update | The Recipe records `scope`, `watch`, and `autoUpdate`; Manifest v2 keeps the publication snapshot. `artifact.mjs status` reports stale watched artifacts, while the optional Stop-hook path only surfaces opted-in entries. Agents update Recipe fragments or `ack` reviewed drift. |
+| Page state | Opt-in per page (`artifact.state` in the Recipe, `state` on publish): `"owner"`, `"keys"` or `"public"` says who may write. The page calls `oa.db.get/list/set/delete/onChange`; the frame still never fetches — it posts messages to the host page, which calls `/api/artifacts/:id/state` with its own page id. Docs are JSON (≤64 KiB each, ≤500 per page) in the D1 table `page_state`, versioned (`ifVersion` → 409 on mismatch), kept across versions, deleted with the page. `onChange` polls every 30 s while the tab is visible. **No state on password pages** (v1): the server only holds their ciphertext, so a password publish with state is refused. |
 | Markdown | Rendered client-side (vendored `marked`, inlined — no CDN), so encrypted Markdown works without the server ever seeing plaintext. |
 
 ## API
@@ -130,6 +131,10 @@ PUT    /api/artifacts/:id       same fields + baseVersion?/force?   (Bearer writ
 GET    /api/artifacts/:id       metadata + version history
 GET    /api/artifacts/:id/raw   stored content (?v=N)
 DELETE /api/artifacts/:id       (Bearer writeToken)
+GET    /api/artifacts/:id/state?prefix=&since=   page state docs (opt-in pages only)
+GET    /api/artifacts/:id/state/:key             { doc }
+PUT    /api/artifacts/:id/state/:key             { value, ifVersion? } → { doc } | 409 { current }
+DELETE /api/artifacts/:id/state/:key?ifVersion=n
 GET    /a/:id                   rendered page (?v=N)
 ```
 
