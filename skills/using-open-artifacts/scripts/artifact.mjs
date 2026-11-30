@@ -673,6 +673,7 @@ async function prepareRecipePayload(recipePath, flags, artifactId = null) {
     }
     payload.label = flags.label;
   }
+  if (artifact.state) payload.state = artifact.state;
   if (password) {
     const encryptedPayload = await encryptContent(
       build.publishContent,
@@ -2250,6 +2251,69 @@ async function keyRequest(method, url, body, key) {
   return { status: response.status, json };
 }
 
+// Server-stored page state (oa.db, references/state.md). Signs with the
+// page's write token from credentials.json, so it works for pages this
+// project published. Prints JSON on stdout.
+async function commandState(sub, rest, flags) {
+  const [id, key] = rest;
+  if (!["list", "get", "set", "delete"].includes(sub)) {
+    fail("state needs list, get, set or delete");
+  }
+  if (!id) fail(`state ${sub} needs an artifact id`);
+  if (sub !== "list" && !key) fail(`state ${sub} needs a key`);
+  const config = loadConfig(flags);
+  const token = writeToken(id, flags);
+  if (!token) fail(`no write token for ${id} in ${CREDENTIALS_PATH}`);
+  let ifVersion;
+  if (flags["if-version"] !== undefined) {
+    ifVersion = Number(flags["if-version"]);
+    if (!Number.isSafeInteger(ifVersion) || ifVersion < 0) {
+      fail("--if-version needs a whole number >= 0");
+    }
+  }
+  const base = `${config.apiUrl}/api/artifacts/${encodeURIComponent(id)}/state`;
+  const url = sub === "list" ? base : `${base}/${encodeURIComponent(key)}`;
+  let res;
+  if (sub === "list") {
+    const query = flags.prefix
+      ? `?prefix=${encodeURIComponent(flags.prefix)}`
+      : "";
+    res = await request("GET", `${url}${query}`, undefined, token);
+  } else if (sub === "get") {
+    res = await request("GET", url, undefined, token);
+  } else if (sub === "set") {
+    if (flags.data === undefined) {
+      fail("state set needs --data '<json>' or --data @file.json");
+    }
+    const text = flags.data.startsWith("@")
+      ? readFileSync(resolve(flags.data.slice(1)), "utf8")
+      : flags.data;
+    let value;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      fail("--data is not valid JSON");
+    }
+    res = await request("PUT", url, { value, ifVersion }, token);
+  } else {
+    const query = ifVersion === undefined ? "" : `?ifVersion=${ifVersion}`;
+    res = await request("DELETE", `${url}${query}`, undefined, token);
+  }
+  if (res.status === 409) {
+    fail(
+      `version conflict: the doc is now at version ${res.json.current?.version ?? "none (deleted)"}`,
+    );
+  }
+  if (res.status !== 200) {
+    fail(
+      `state ${sub} failed (${res.status}): ${res.json.error ?? "unknown error"}`,
+    );
+  }
+  const out =
+    sub === "list" ? res.json.docs : sub === "delete" ? res.json : res.json.doc;
+  console.log(JSON.stringify(out, null, 2));
+}
+
 async function commandKeys(sub, rest, flags) {
   if (sub === "owner-init") {
     const path = OWNER_KEY_FILE();
@@ -2627,6 +2691,11 @@ commands:
   keys list | keys revoke <id>
                        manage viewer keys (owner key from OPEN_ARTIFACTS_OWNER_KEY
                        or ~/.config/open-artifacts/owner-key)
+  state list <id> [--prefix p] | state get <id> <key>
+  state set <id> <key> --data '<json>'|@file [--if-version n]
+  state delete <id> <key> [--if-version n]
+                       read/write the page's server-stored state (oa.db);
+                       uses the page's write token; prints JSON
   live <id>            live editing: poll one event (stdout JSON, exit),
                        or --reply <eid> <status> --version <n> [--data <json>]
                        to ack (--data carries the canonical edit-result JSON)
@@ -2705,6 +2774,8 @@ async function main() {
       "wait-ack": { type: "string" },
       "ack-timeout": { type: "string" },
       "ack-poll": { type: "string" },
+      prefix: { type: "string" },
+      "if-version": { type: "string" },
       help: { type: "boolean" },
     },
   });
@@ -2780,6 +2851,9 @@ async function main() {
       break;
     case "live":
       await commandLive(rest, flags);
+      break;
+    case "state":
+      await commandState(rest[0], rest.slice(1), flags);
       break;
     default:
       fail(`unknown command: ${command}\n${HELP}`);

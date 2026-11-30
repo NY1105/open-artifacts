@@ -3781,3 +3781,102 @@ describe("CLI SaaS login", () => {
     });
   });
 });
+
+// tests/features/state.feature — the orchestrator writes page state from the CLI.
+describe("page state (oa.db)", () => {
+  it("sends the Recipe's state mode on create and refuses an unknown one", async () => {
+    const { recipePath } = writeRecipe("stateful", {
+      mutate: (recipe) => {
+        recipe.artifact.state = "public";
+      },
+    });
+    await run(["create", recipePath]);
+    expect(requests[0].body.state).toBe("public");
+
+    const bad = writeRecipe("bad-state", {
+      mutate: (recipe) => {
+        recipe.artifact.state = "everyone";
+      },
+    });
+    const result = await run(["create", bad.recipePath], {
+      expectFailure: true,
+    });
+    expect(result.stderr).toContain("artifact.state must be");
+  });
+
+  it("sends no state when the Recipe has none", async () => {
+    const { recipePath } = writeRecipe();
+    await run(["create", recipePath]);
+    expect("state" in requests[0].body).toBe(false);
+  });
+
+  it("state set/get/list/delete use the page's write token", async () => {
+    const { recipePath } = writeRecipe();
+    await run(["create", recipePath]);
+    const token = credentials().tokens?.testid123456;
+    expect(token).toBeTruthy();
+    requests.length = 0;
+
+    nextResponse = {
+      status: 200,
+      body: { doc: { key: "todo", value: { done: true }, version: 2 } },
+    };
+    const set = await run([
+      "state",
+      "set",
+      "testid123456",
+      "todo",
+      "--data",
+      '{"done":true}',
+      "--if-version",
+      "1",
+    ]);
+    expect(requests[0]).toMatchObject({
+      method: "PUT",
+      path: "/api/artifacts/testid123456/state/todo",
+      auth: `Bearer ${token}`,
+      body: { value: { done: true }, ifVersion: 1 },
+    });
+    expect(JSON.parse(set.stdout)).toMatchObject({ version: 2 });
+
+    nextResponse = { status: 200, body: { docs: [], cursor: "" } };
+    await run(["state", "list", "testid123456", "--prefix", "todo."]);
+    expect(requests[1]).toMatchObject({
+      method: "GET",
+      path: "/api/artifacts/testid123456/state?prefix=todo.",
+    });
+
+    nextResponse = { status: 200, body: { ok: true } };
+    await run(["state", "delete", "testid123456", "todo", "--if-version", "2"]);
+    expect(requests[2]).toMatchObject({
+      method: "DELETE",
+      path: "/api/artifacts/testid123456/state/todo?ifVersion=2",
+    });
+  });
+
+  it("reports a version conflict and bad input without sending", async () => {
+    const { recipePath } = writeRecipe();
+    await run(["create", recipePath]);
+    requests.length = 0;
+    nextResponse = {
+      status: 409,
+      body: { error: "version conflict", current: { key: "a", version: 5 } },
+    };
+    const conflict = await run(
+      ["state", "set", "testid123456", "a", "--data", "1", "--if-version", "1"],
+      { expectFailure: true },
+    );
+    expect(conflict.stderr).toContain("version 5");
+
+    const badJson = await run(
+      ["state", "set", "testid123456", "a", "--data", "{nope"],
+      { expectFailure: true },
+    );
+    expect(badJson.stderr).toContain("not valid JSON");
+    const noToken = await run(["state", "get", "otherid12345", "a"], {
+      expectFailure: true,
+    });
+    expect(noToken.stderr).toContain("no write token");
+    expect(requests).toHaveLength(1);
+  });
+});

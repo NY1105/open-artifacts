@@ -1134,6 +1134,7 @@ document.getElementById("oa-content").innerHTML=marked.parse(${jsonForInlineScri
 <meta charset="utf-8">
 ${cspMeta}<meta name="viewport" content="width=device-width, initial-scale=1">
 <style>${FRAME_RESET_CSS}${format === "markdown" ? MARKDOWN_CSS : ""}${FRAME_SHELL_CSS}${FRAME_ANCHOR_CSS}${FRAME_TEXT_CSS}</style>
+<script nonce="${nonce}">${FRAME_DB_SCRIPT}</script>
 </head>
 <body>
 ${body}
@@ -2434,6 +2435,7 @@ ${commentsDataScript(commentsList)}
 <script nonce="${nonce}">${HEADER_SCRIPT}</script>
 <script nonce="${nonce}">${escapeInlineScript(COMMENTS_SCRIPT)}</script>
 <script nonce="${nonce}">${escapeInlineScript(hostBridgeScript(artifactId))}</script>
+<script nonce="${nonce}">${escapeInlineScript(stateRelayScript(artifactId))}</script>
 <script nonce="${nonce}">${VISIBILITY_SCRIPT}</script>
 <script nonce="${nonce}">${escapeInlineScript(HOST_UI_SCRIPT)}</script>
 ${liveEnabled || handoffEnabled ? `<script nonce="${nonce}">${escapeInlineScript(DOCK_SCRIPT)}</script>` : ""}
@@ -2537,6 +2539,129 @@ const FRAME_BRIDGE_SCRIPT = `
   send({type:"oa:ready",mode:window.__oaMode});
 })();
 `;
+
+// Server-stored page state (src/state-api.ts), frame side. Runs in <head> so
+// oa.db exists before the page's own scripts. The frame never fetches: each
+// call is an "oa:db" message to the parent, which answers "oa:db:reply". The
+// frame names only an op, a key and a value; the host builds the URL from its
+// own page id (same rule as the bridge above). No host relay (password
+// pages): calls reject after 15 s.
+const FRAME_DB_SCRIPT = `
+(function(){
+  var seq=0,pending={},watchers=[];
+  function send(m){if(window.parent&&window.parent!==window)window.parent.postMessage(m,"*")}
+  function call(op,args){
+    return new Promise(function(resolve,reject){
+      var id=++seq;
+      pending[id]={resolve:resolve,reject:reject};
+      send({type:"oa:db",id:id,op:op,args:args});
+      setTimeout(function(){if(pending[id]){delete pending[id];reject(new Error("oa.db: no answer from the viewer (state is off for this page?)"))}},15000);
+    });
+  }
+  window.addEventListener("message",function(e){
+    if(e.source!==window.parent)return;
+    var m=e.data;
+    if(!m||typeof m!=="object")return;
+    if(m.type==="oa:db:reply"){
+      var p=pending[m.id];
+      if(!p)return;
+      delete pending[m.id];
+      if(m.ok){p.resolve(m.result);return}
+      var err=new Error(m.error||"oa.db failed");
+      err.status=m.status;
+      if(m.status===409){err.conflict=true;err.current=m.current||null}
+      p.reject(err);
+    }else if(m.type==="oa:db:change"&&Array.isArray(m.changes)){
+      watchers.slice().forEach(function(fn){try{fn(m.changes)}catch(x){}});
+    }
+  });
+  var oa=window.oa=window.oa||{};
+  oa.db={
+    get:function(key){return call("get",{key:key})},
+    list:function(o){return call("list",{prefix:(o&&o.prefix)||""})},
+    set:function(key,value,o){return call("set",{key:key,value:value,ifVersion:o&&o.ifVersion})},
+    delete:function(key,o){return call("delete",{key:key,ifVersion:o&&o.ifVersion})},
+    onChange:function(fn){
+      if(typeof fn!=="function")throw new TypeError("oa.db.onChange needs a function");
+      watchers.push(fn);
+      if(watchers.length===1)send({type:"oa:db:watch"});
+      return function(){
+        var i=watchers.indexOf(fn);
+        if(i<0)return;
+        watchers.splice(i,1);
+        if(!watchers.length)send({type:"oa:db:unwatch"});
+      };
+    }
+  };
+})();
+`;
+
+// Host side of oa.db, on the host page (connect-src 'self'). Answers only its
+// own frame, accepts a fixed op list, and builds every URL from the serve-time
+// page id. Sends the key saved on this origin (if any) in X-OA-Key.
+// onChange: polls ?since= every 30 s, only while a frame listener exists and
+// the tab is visible (plus once when the tab turns visible again).
+// ponytail: polling; a LIVE_DO push can replace poll() without changing oa.db.
+function stateRelayScript(artifactId: string): string {
+  return `
+(function(){
+  var BASE="/api/artifacts/"+encodeURIComponent(${jsonForInlineScript(artifactId)})+"/state";
+  var KEY_RE=/^[A-Za-z0-9._:-]{1,128}$/;
+  function frame(){return document.getElementById("oa-frame")}
+  function post(m){var f=frame();if(f&&f.contentWindow)f.contentWindow.postMessage(m,"*")}
+  function savedKey(){try{return localStorage.getItem("oa-key")}catch(e){return null}}
+  function req(method,path,body){
+    var h={};var k=savedKey();if(k)h["x-oa-key"]=k;
+    if(body!==undefined)h["content-type"]="application/json";
+    return fetch(BASE+path,{method:method,headers:h,body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"})
+      .then(function(r){return r.json().catch(function(){return{}}).then(function(j){return{status:r.status,json:j}})});
+  }
+  var known=null,cursor="",timer=null;
+  function remember(key,version){if(known){if(version)known[key]=version;else delete known[key]}}
+  function run(op,a){
+    a=a&&typeof a==="object"?a:{};
+    if(op==="list")return req("GET",a.prefix?"?prefix="+encodeURIComponent(String(a.prefix)):"").then(function(r){r.result=r.json.docs;return r});
+    if(typeof a.key!=="string"||!KEY_RE.test(a.key))return Promise.resolve({status:400,json:{error:"key must be 1-128 characters of A-Z a-z 0-9 . _ : -"}});
+    var p="/"+encodeURIComponent(a.key);
+    var v=typeof a.ifVersion==="number"?a.ifVersion:undefined;
+    if(op==="get")return req("GET",p).then(function(r){r.result=r.json.doc;return r});
+    if(op==="set")return req("PUT",p,{value:a.value,ifVersion:v}).then(function(r){if(r.status===200){r.result=r.json.doc;remember(a.key,r.json.doc.version)}return r});
+    if(op==="delete")return req("DELETE",p+(v!==undefined?"?ifVersion="+v:"")).then(function(r){if(r.status===200){r.result=true;remember(a.key,0)}return r});
+    return Promise.resolve({status:400,json:{error:"unknown oa.db op"}});
+  }
+  function poll(){
+    if(document.visibilityState!=="visible")return;
+    req("GET","?since="+encodeURIComponent(cursor||"~")).then(function(r){
+      if(r.status!==200||!Array.isArray(r.json.docs))return;
+      var docs=r.json.docs,seen={},changes=[];
+      docs.forEach(function(d){seen[d.key]=1;if(known&&known[d.key]!==d.version)changes.push(d)});
+      if(known)Object.keys(known).forEach(function(k){if(!seen[k])changes.push({key:k,value:null,version:0,deleted:true})});
+      known={};docs.forEach(function(d){known[d.key]=d.version});
+      if(r.json.cursor)cursor=r.json.cursor;
+      if(changes.length)post({type:"oa:db:change",changes:changes});
+    }).catch(function(){});
+  }
+  function watch(){if(timer)return;poll();timer=setInterval(poll,30000)}
+  function unwatch(){if(timer){clearInterval(timer);timer=null}}
+  document.addEventListener("visibilitychange",function(){if(timer&&document.visibilityState==="visible")poll()});
+  window.addEventListener("message",function(e){
+    var f=frame();
+    if(!f||e.source!==f.contentWindow)return;
+    var m=e.data;
+    if(!m||typeof m!=="object")return;
+    if(m.type==="oa:db:watch")watch();
+    else if(m.type==="oa:db:unwatch")unwatch();
+    else if(m.type==="oa:db"){
+      var id=m.id;
+      run(m.op,m.args).then(function(r){
+        if(r.status>=200&&r.status<300)post({type:"oa:db:reply",id:id,ok:true,result:r.result===undefined?null:r.result});
+        else post({type:"oa:db:reply",id:id,ok:false,status:r.status,error:r.json.error||("HTTP "+r.status),current:r.json.current});
+      },function(){post({type:"oa:db:reply",id:id,ok:false,status:0,error:"oa.db: network error"})});
+    }
+  });
+})();
+`;
+}
 
 // Live element picker, running inside the sandboxed artifact frame. The host
 // page cannot reach into the opaque-origin frame's DOM, so the picker lives
@@ -4664,6 +4789,7 @@ ${headerHtml("🔑", "Private page", brand, branded, brandUrl)}
 </div>
 <iframe id="oa-frame" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" title="Private page"></iframe>
 <script nonce="${nonce}">${keyScript}</script>
+<script nonce="${nonce}">${escapeInlineScript(stateRelayScript(artifactId))}</script>
 <script nonce="${nonce}">${KEY_FRAME_LINKS_SCRIPT}</script>
 <script nonce="${nonce}">${THEME_SCRIPT}</script>
 <script nonce="${nonce}">${LAYOUT_SCRIPT}</script>

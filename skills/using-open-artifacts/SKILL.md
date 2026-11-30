@@ -254,7 +254,8 @@ requests (CDN scripts, remote images, fetch/XHR/WebSockets):
   (`<h2 class="oa-ico-text"><svg class="oa-ico">…</svg> Title</h2>`) — a bare
   icon in a heading sits low and the build fails it.
 - Do not use localStorage/sessionStorage (the sandbox blocks them); keep
-  state in memory.
+  state in memory, or, when it must survive a reload or be shared, opt in with
+  `artifact.state` and use `oa.db` — read [state.md](references/state.md).
 - Put the concise title in `artifact.title`.
 - Support both themes. The builder injects `references/tokens.css`; author a
   theme fragment with an unlayered `:root` block (light) plus a

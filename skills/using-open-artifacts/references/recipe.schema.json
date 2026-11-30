@@ -37,7 +37,8 @@
         "local": { "type": "boolean" },
         "autoUpdate": { "type": "boolean" },
         "visibility": { "enum": ["private", "org", "public"] },
-        "org": { "type": "string", "minLength": 1 }
+        "org": { "type": "string", "minLength": 1 },
+        "state": { "enum": ["owner", "keys", "public", "off"] }
       }
     },
     "document": {

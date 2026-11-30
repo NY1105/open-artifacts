@@ -114,3 +114,51 @@ describe("bridge scripts are injected with identity guards", () => {
     expect(frame).toContain("__oaEncrypted");
   });
 });
+
+// tests/features/state.feature — "The page reaches state through the host only".
+describe("oa.db goes through the host page only", () => {
+  it("the frame defines oa.db before the page body and never fetches", async () => {
+    const { id } = await createArtifact({ content: "<script>1</script>" });
+    const html = await (
+      await exports.default.fetch(`${BASE}/a/${id}/frame`)
+    ).text();
+    const shim = html.indexOf("oa.db={");
+    expect(shim).toBeGreaterThan(-1);
+    expect(shim).toBeLessThan(html.indexOf("<body>"));
+    const head = html.slice(0, html.indexOf("</head>"));
+    expect(head).toContain('send({type:"oa:db",id:id,op:op,args:args})');
+    expect(head).toContain("if(e.source!==window.parent)return;");
+    expect(head).not.toContain("fetch(");
+  });
+
+  it("the host answers only its own frame, with a fixed op list and its own id", async () => {
+    const { id } = await createArtifact();
+    const host = await (await exports.default.fetch(`${BASE}/a/${id}`)).text();
+    const start = host.indexOf('var BASE="/api/artifacts/"');
+    expect(start).toBeGreaterThan(-1);
+    const relay = host.slice(start, host.indexOf("</script>", start));
+    expect(relay).toContain(`encodeURIComponent("${id}")+"/state"`);
+    expect(relay).toContain("if(!f||e.source!==f.contentWindow)return;");
+    // Every request URL is BASE plus an encoded, pattern-checked key; no
+    // message field names a URL, method or header.
+    for (const field of ["url", "method", "path", "endpoint", "headers"]) {
+      expect(relay).not.toContain(`m.${field}`);
+      expect(relay).not.toContain(`a.${field}`);
+    }
+    expect(relay).toContain("setInterval(poll,30000)");
+    expect(relay).toContain('if(document.visibilityState!=="visible")return;');
+  });
+
+  it("the password unlock shell has no state relay", async () => {
+    const { id } = await createArtifact({
+      content: "Y2lwaGVy",
+      encrypted: {
+        salt: "AAAAAAAAAAAAAAAAAAAAAA==",
+        iv: "AAAAAAAAAAAAAAAA",
+        iterations: 600000,
+      },
+    });
+    const host = await (await exports.default.fetch(`${BASE}/a/${id}`)).text();
+    expect(host).not.toContain('+"/state"');
+  });
+});

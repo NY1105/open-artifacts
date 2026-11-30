@@ -31,6 +31,7 @@ const ARTIFACT_KEYS = new Set([
   "autoUpdate",
   "visibility",
   "org",
+  "state",
 ]);
 const DOCUMENT_KEYS = new Set([
   "language",
@@ -195,6 +196,17 @@ function parseArtifact(raw) {
     raw.org === undefined || raw.org === null
       ? null
       : requireString(raw.org, "artifact.org");
+  // Server-stored page state (oa.db): who may write. Absent keeps the page's
+  // current mode; "off" turns it off.
+  const state =
+    raw.state === undefined || raw.state === null
+      ? null
+      : (() => {
+          if (!["owner", "keys", "public", "off"].includes(raw.state)) {
+            fail('artifact.state must be "owner", "keys", "public", or "off"');
+          }
+          return raw.state;
+        })();
   return {
     title,
     description,
@@ -209,6 +221,7 @@ function parseArtifact(raw) {
     autoUpdate: requireBoolean(raw.autoUpdate ?? false, "artifact.autoUpdate"),
     visibility,
     org,
+    ...(state ? { state } : {}),
   };
 }
 
