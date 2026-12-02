@@ -7,6 +7,7 @@ import {
   MAX_COMMENT_BODY_BYTES,
   validateComment,
   validateCreate,
+  validateOwnerPassword,
   validateOwnerWrap,
   validateUpdate,
 } from "./domain";
@@ -742,11 +743,18 @@ api.patch("/artifacts/:id", async (c) => {
     return c.json({ error: "request body must be JSON" }, 400);
   }
 
-  // { ownerWrap, version }: add the owner's copy of the page key to one
-  // encrypted version (the CLI's one-time wrap command). Ciphertext only.
-  if (body.ownerWrap !== undefined) {
-    const wrap = validateOwnerWrap(body.ownerWrap);
-    if (!wrap.ok) return c.json({ error: wrap.error }, 400);
+  // { ownerWrap?, ownerPassword?, version }: add the owner's copy of the page
+  // key to one encrypted version, and/or of the password to the current one
+  // (the CLI's one-time wrap-passwords command). Ciphertext only.
+  if (body.ownerWrap !== undefined || body.ownerPassword !== undefined) {
+    const wrap =
+      body.ownerWrap === undefined ? null : validateOwnerWrap(body.ownerWrap);
+    if (wrap && !wrap.ok) return c.json({ error: wrap.error }, 400);
+    const copy =
+      body.ownerPassword === undefined
+        ? null
+        : validateOwnerPassword(body.ownerPassword);
+    if (copy && !copy.ok) return c.json({ error: copy.error }, 400);
     const version = body.version;
     if (
       typeof version !== "number" ||
@@ -756,10 +764,21 @@ api.patch("/artifacts/:id", async (c) => {
     ) {
       return c.json({ error: "version must be an existing version" }, 400);
     }
-    if (!(await store.setOwnerWrap(id, version, wrap.value))) {
+    if (copy && version !== record.currentVersion) {
+      return c.json({ error: "ownerPassword needs the current version" }, 400);
+    }
+    if (wrap && !(await store.setOwnerWrap(id, version, wrap.value))) {
       return c.json({ error: "that version is not password-protected" }, 400);
     }
-    return c.json({ id, version, ownerWrap: true });
+    if (copy && !(await store.setOwnerPassword(id, version, copy.value))) {
+      return c.json({ error: "that version is not password-protected" }, 400);
+    }
+    return c.json({
+      id,
+      version,
+      ...(wrap ? { ownerWrap: true } : {}),
+      ...(copy ? { ownerPassword: true } : {}),
+    });
   }
 
   const v = validateVisibility(body.visibility);

@@ -486,6 +486,41 @@ async function ownerWrapFor(pageKey, saltB64, ownerKeyValue) {
   return { iv: toBase64(iv), key: toBase64(new Uint8Array(wrapped)) };
 }
 
+// ownerPassword: the page password encrypted with a key derived (HKDF info
+// "oa-owner-password-v1") from the owner key, so the owner can copy it from
+// the directory. The directory script in src/wrap.ts (openPassword) is the
+// inverse; keep the two in step.
+async function ownerPasswordFor(password, ownerKeyValue) {
+  const subtle = webcrypto.subtle;
+  const te = new TextEncoder();
+  const ikm = await subtle.importKey(
+    "raw",
+    te.encode(ownerKeyValue),
+    "HKDF",
+    false,
+    ["deriveKey"],
+  );
+  const key = await subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: te.encode("open-artifacts"),
+      info: te.encode("oa-owner-password-v1"),
+    },
+    ikm,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt"],
+  );
+  const iv = webcrypto.getRandomValues(new Uint8Array(12));
+  const data = await subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    te.encode(password),
+  );
+  return { iv: toBase64(iv), data: toBase64(new Uint8Array(data)) };
+}
+
 // The owner key on this machine, or null. Publishing never needs it; with it,
 // a password page also gets the owner's copy of its key.
 function ownerKeyIfAny() {
@@ -511,8 +546,10 @@ async function encryptContent(plaintext, password) {
     iterations: PBKDF2_ITERATIONS,
   };
   const owner = ownerKeyIfAny();
-  if (owner)
+  if (owner) {
     encrypted.ownerWrap = await ownerWrapFor(key, encrypted.salt, owner);
+    encrypted.ownerPassword = await ownerPasswordFor(password, owner);
+  }
   return { content: toBase64(new Uint8Array(ciphertext)), encrypted };
 }
 
@@ -2547,10 +2584,11 @@ async function commandKeys(sub, rest, flags) {
   );
 }
 
-// One-time: give the owner's copy of the page key (ownerWrap) to password
-// pages published before ownerWrap existed. Reads the passwords from the
-// credentials files named with --credentials (never a default path), checks
-// each one decrypts its page, and with --apply adds ownerWrap via PATCH.
+// One-time: give the owner's copy of the page key (ownerWrap) and of the
+// password (ownerPassword, for the directory) to password pages published
+// before they existed. Reads the passwords from the credentials files named
+// with --credentials (never a default path), keeps the one that decrypts the
+// current version, and with --apply adds the missing copies via PATCH.
 // Prints page ids and counts only, never a password or key.
 async function wrapPasswords(keysUrl, ownerKeyBound, flags) {
   const files = (flags.credentials ?? "")
@@ -2562,24 +2600,25 @@ async function wrapPasswords(keysUrl, ownerKeyBound, flags) {
   }
   const owner = await ownerKeyBound();
   const ownerValue = ownerKey();
+  // One page can be in several projects' files: try every saved password.
   const passwords = new Map();
   for (const file of files) {
     const value = readJson(resolve(file), {});
     for (const [id, password] of Object.entries(value.passwords ?? {})) {
       if (typeof password === "string" && password !== "") {
-        passwords.set(id, password);
+        if (!passwords.has(id)) passwords.set(id, new Set());
+        passwords.get(id).add(password);
       }
     }
   }
   const counts = {
     wrapped: 0,
     ready: 0,
-    already: 0,
     notFound: 0,
     wrongPassword: 0,
   };
   const lists = { notFound: [], wrongPassword: [] };
-  for (const [id, password] of passwords) {
+  for (const [id, saved] of passwords) {
     const page = `${keysUrl}/api/artifacts/${encodeURIComponent(id)}`;
     const meta = await keyRequest("GET", page, undefined, owner);
     if (meta.status !== 200 || !meta.json.encrypted) {
@@ -2600,23 +2639,26 @@ async function wrapPasswords(keysUrl, ownerKeyBound, flags) {
       lists.notFound.push(id);
       continue;
     }
-    if (envelope.ownerWrap) {
-      counts.already++;
-      continue;
+    let key = null;
+    let password = null;
+    for (const candidate of saved) {
+      try {
+        const k = await pageKeyFor(
+          candidate,
+          fromBase64(envelope.salt),
+          envelope.iterations,
+        );
+        await webcrypto.subtle.decrypt(
+          { name: "AES-GCM", iv: fromBase64(envelope.iv) },
+          k,
+          fromBase64(envelope.ciphertext),
+        );
+        key = k;
+        password = candidate;
+        break;
+      } catch {}
     }
-    let key;
-    try {
-      key = await pageKeyFor(
-        password,
-        fromBase64(envelope.salt),
-        envelope.iterations,
-      );
-      await webcrypto.subtle.decrypt(
-        { name: "AES-GCM", iv: fromBase64(envelope.iv) },
-        key,
-        fromBase64(envelope.ciphertext),
-      );
-    } catch {
+    if (key === null) {
       counts.wrongPassword++;
       lists.wrongPassword.push(id);
       continue;
@@ -2626,13 +2668,15 @@ async function wrapPasswords(keysUrl, ownerKeyBound, flags) {
       console.log(`${id}\tready`);
       continue;
     }
-    const ownerWrap = await ownerWrapFor(key, envelope.salt, ownerValue);
-    const patched = await keyRequest(
-      "PATCH",
-      page,
-      { ownerWrap, version },
-      owner,
-    );
+    // The password copy is always (re)written: the server cannot tell whether
+    // an existing one still matches. ownerWrap only when missing.
+    const body = {
+      version,
+      ownerPassword: await ownerPasswordFor(password, ownerValue),
+    };
+    if (!envelope.ownerWrap)
+      body.ownerWrap = await ownerWrapFor(key, envelope.salt, ownerValue);
+    const patched = await keyRequest("PATCH", page, body, owner);
     if (patched.status === 200) {
       counts.wrapped++;
       console.log(`${id}\twrapped (v${version})`);
@@ -2646,7 +2690,7 @@ async function wrapPasswords(keysUrl, ownerKeyBound, flags) {
   for (const id of lists.wrongPassword)
     console.log(`${id}\tskipped: the saved password does not open it`);
   console.log(
-    `pages: ${passwords.size}; ${flags.apply ? `wrapped ${counts.wrapped}` : `ready ${counts.ready} (dry run; add --apply to write)`}; already wrapped ${counts.already}; not found ${counts.notFound}; wrong password ${counts.wrongPassword}`,
+    `pages: ${passwords.size}; ${flags.apply ? `wrapped ${counts.wrapped}` : `ready ${counts.ready} (dry run; add --apply to write)`}; not found ${counts.notFound}; wrong password ${counts.wrongPassword}`,
   );
 }
 

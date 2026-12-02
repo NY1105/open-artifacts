@@ -51,6 +51,8 @@ Feature: Access keys (always-on master keys by group)
   Scenario: Old password pages get the owner's copy once
     When the owner runs "artifact.mjs keys wrap-passwords --credentials <file> --apply"
     Then each page whose saved password decrypts it gets an ownerWrap
+    And the owner's copy of that password, for the directory
+    And with several files, the saved password that opens the page is used
     And the output holds only page ids and counts, never a password or key
     And without --apply nothing is written
 

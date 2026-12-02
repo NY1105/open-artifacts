@@ -6,7 +6,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { viewerHeaderKey, viewerOwnerDecrypt } from "./owner-decrypt.js";
+import {
+  directoryOpenPassword,
+  unlockLinkPassword,
+  viewerHeaderKey,
+  viewerOwnerDecrypt,
+} from "./owner-decrypt.js";
 
 // tests/features/keys.feature — "The owner key opens password pages".
 const SCRIPT = resolve(
@@ -207,11 +212,19 @@ describe("keys wrap-passwords", () => {
     // The header key, never the raw owner key, once the server knows it.
     expect(patches[0].key).toBe(OWNER_H);
     expect(sentKeys).not.toContain(OWNER);
-    const { ownerWrap, version } = patches[0].body as {
+    const { ownerWrap, ownerPassword, version } = patches[0].body as {
       ownerWrap: { iv: string; key: string };
+      ownerPassword: { iv: string; data: string };
       version: number;
     };
     expect(version).toBe(3);
+    // The password copy opens in the directory for the owner only.
+    expect(JSON.stringify(patches[0].body)).not.toContain(PASSWORD);
+    expect(await directoryOpenPassword(ownerPassword, OWNER)).toBe(PASSWORD);
+    await expect(
+      directoryOpenPassword(ownerPassword, VIEWER),
+    ).rejects.toThrow();
+    await expect(directoryOpenPassword(ownerPassword, null)).rejects.toThrow();
     const envelope = { ...pages.p1, ownerWrap };
     // The owner opens the password page without the password.
     expect(await viewerOwnerDecrypt(envelope, OWNER)).toBe(PAGE_TEXT);
@@ -229,6 +242,28 @@ describe("keys wrap-passwords", () => {
     await expect(
       viewerOwnerDecrypt({ ...pages.p2, ownerWrap }, OWNER),
     ).rejects.toThrow();
+  });
+
+  it("tries every saved password for a page and keeps the one that opens it", async () => {
+    const other = join(home, "other-credentials.json");
+    writeFileSync(other, JSON.stringify({ passwords: { p2: PASSWORD } }), {
+      mode: 0o600,
+    });
+    const text = (
+      await cli([
+        "keys",
+        "wrap-passwords",
+        "--credentials",
+        `${credentials},${other}`,
+        "--apply",
+      ])
+    ).text;
+    expect(text).toContain("p2\twrapped (v3)");
+    expect(text).toContain("wrapped 2");
+    const p2 = patches.find((p) => p.url === "/api/artifacts/p2");
+    const body = p2?.body as { ownerPassword: { iv: string; data: string } };
+    const copy = body.ownerPassword;
+    expect(await directoryOpenPassword(copy, OWNER)).toBe(PASSWORD);
   });
 
   it("needs --credentials and never reads a default file", async () => {
@@ -269,6 +304,30 @@ describe("keys wrap-passwords", () => {
     expect(out.text).not.toContain(fake);
     expect(out.text).not.toContain("FAKE");
     expect(patches).toHaveLength(0);
+  });
+});
+
+describe("a share link with the password in the fragment", () => {
+  it("reads #pw=, decodes it and removes it from the address bar", async () => {
+    const pw = "dummy pw/&#=ü";
+    const read = await unlockLinkPassword(`#pw=${encodeURIComponent(pw)}`);
+    expect(read).toEqual({ password: pw, url: "/a/AAAAAAAAAAAA?v=2" });
+  });
+
+  it("leaves any other fragment alone", async () => {
+    for (const hash of ["", "#intro", "#pwx=1", "#section-pw=1"]) {
+      expect(await unlockLinkPassword(hash)).toEqual({
+        password: null,
+        url: `/a/AAAAAAAAAAAA?v=2${hash}`,
+      });
+    }
+  });
+
+  it("strips a broken #pw= but tries nothing", async () => {
+    expect(await unlockLinkPassword("#pw=%E0%A4%A")).toEqual({
+      password: null,
+      url: "/a/AAAAAAAAAAAA?v=2",
+    });
   });
 });
 

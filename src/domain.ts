@@ -14,11 +14,21 @@ export interface OwnerWrap {
   key: string;
 }
 
+// ownerPassword: the page password, encrypted (AES-GCM) with a key the
+// owner's browser derives from the owner key (HKDF info
+// "oa-owner-password-v1"). Lets the owner copy it from the directory. Never
+// written to the envelope; stored apart and listed for the owner key only.
+export interface OwnerPassword {
+  iv: string;
+  data: string;
+}
+
 export interface EncryptionParams {
   salt: string;
   iv: string;
   iterations: number;
   ownerWrap?: OwnerWrap;
+  ownerPassword?: OwnerPassword;
 }
 
 export interface CreateInput {
@@ -209,13 +219,37 @@ function validateEncryption(raw: unknown): Validated<EncryptionParams> {
       `encrypted.iterations must be an integer between ${MIN_KDF_ITERATIONS} and ${MAX_KDF_ITERATIONS}`,
     );
   }
-  const ownerWrap = (raw as Record<string, unknown>).ownerWrap;
-  if (ownerWrap === undefined) {
-    return { ok: true, value: { salt, iv, iterations } };
+  const value: EncryptionParams = { salt, iv, iterations };
+  const { ownerWrap, ownerPassword } = raw as Record<string, unknown>;
+  if (ownerWrap !== undefined) {
+    const wrap = validateOwnerWrap(ownerWrap);
+    if (!wrap.ok) return wrap;
+    value.ownerWrap = wrap.value;
   }
-  const wrap = validateOwnerWrap(ownerWrap);
-  if (!wrap.ok) return wrap;
-  return { ok: true, value: { salt, iv, iterations, ownerWrap: wrap.value } };
+  if (ownerPassword !== undefined) {
+    const copy = validateOwnerPassword(ownerPassword);
+    if (!copy.ok) return copy;
+    value.ownerPassword = copy.value;
+  }
+  return { ok: true, value };
+}
+
+// 12-byte IV; data is 1-256 password bytes + the 16-byte tag, base64.
+export function validateOwnerPassword(raw: unknown): Validated<OwnerPassword> {
+  const { iv, data } = (raw ?? {}) as Record<string, unknown>;
+  if (typeof iv !== "string" || iv.length !== 16 || !BASE64.test(iv)) {
+    return invalid("ownerPassword.iv must be 12 bytes of base64");
+  }
+  if (
+    typeof data !== "string" ||
+    data.length < 24 ||
+    data.length > 364 ||
+    data.length % 4 !== 0 ||
+    !BASE64.test(data)
+  ) {
+    return invalid("ownerPassword.data must be 17-272 bytes of base64");
+  }
+  return { ok: true, value: { iv, data } };
 }
 
 // 12-byte IV and a 32-byte key + 16-byte tag, both base64.

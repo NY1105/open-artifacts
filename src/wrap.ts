@@ -4273,6 +4273,17 @@ export function unlockShell(options: UnlockShellOptions): string {
   });
 
   const unlockScript = `
+// A share link may carry the password in the fragment: /a/<id>#pw=<password>.
+// A fragment never reaches the server, its logs or a Referer. It is removed
+// from the address bar before anything else runs, so a copied or bookmarked
+// URL no longer holds it.
+function passwordFromLink(){
+  const m=/^#pw=(.*)$/.exec(location.hash);
+  if(!m)return null;
+  history.replaceState(null,"",location.pathname+location.search);
+  try{return decodeURIComponent(m[1])}catch(e){return null}
+}
+const linkPassword=passwordFromLink();
 const OA = {
   envelope: ${jsonForInlineScript(envelope)},
   format: ${jsonForInlineScript(format)},
@@ -4322,7 +4333,12 @@ const form=document.getElementById("oa-form");
 const input=document.getElementById("oa-password");
 const button=document.getElementById("oa-submit");
 const error=document.getElementById("oa-error");
-ownerDecrypt().then(function(content){if(content!==null)show(content)}).catch(function(){});
+// The link's password first; if it is wrong, the owner key, else the normal
+// password box (with a note that the link's password did not work).
+(linkPassword===null?Promise.reject(null):decrypt(linkPassword)).catch(function(){
+  if(linkPassword!==null)error.textContent="The password in the link did not work. Type it in the box.";
+  return ownerDecrypt();
+}).then(function(content){if(content!==null)show(content)}).catch(function(){});
 form.addEventListener("submit",async function(event){
   event.preventDefault();
   error.textContent="";
@@ -4517,21 +4533,38 @@ const DIRECTORY_CSS = `
 .oa-dir-tools input:focus-visible,.oa-dir-tools select:focus-visible{outline:none;border-color:var(--oa-accent);box-shadow:var(--oa-focus-ring)}
 @media (pointer:coarse){.oa-dir-tools input,.oa-dir-tools select{height:44px}}
 .oa-dir-count{margin:0 0 .4rem;color:var(--oa-muted);font-size:.72rem;font-variant-numeric:tabular-nums}
-.oa-dir-rows{list-style:none;margin:0;padding:0;border:1px solid var(--oa-border);border-radius:8px;overflow:hidden}
+.oa-dir-rows{list-style:none;margin:0;padding:0;border:1px solid var(--oa-border);border-radius:8px}
 .oa-dir-rows:empty{display:none}
 .oa-dir-rows li+li{border-top:1px solid var(--oa-border)}
-.oa-dir-rows a{display:grid;grid-template-columns:1.5rem minmax(0,1fr) auto;gap:.2rem .6rem;padding:.6rem .75rem;color:var(--oa-fg);text-decoration:none}
-@media (hover:hover) and (pointer:fine){.oa-dir-rows a:hover{background:var(--oa-surface)}}
-.oa-dir-rows a:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--oa-accent)}
+.oa-dir-rows li{position:relative;display:grid;grid-template-columns:1.5rem minmax(0,1fr) auto;gap:.2rem .6rem;padding:.6rem .75rem}
+.oa-dir-rows li:first-child{border-top-left-radius:7px;border-top-right-radius:7px}
+.oa-dir-rows li:last-child{border-bottom-left-radius:7px;border-bottom-right-radius:7px}
+@media (hover:hover) and (pointer:fine){.oa-dir-rows li:hover{background:var(--oa-surface)}}
 .oa-dir-fav{grid-row:span 2;font-size:1rem;line-height:1.35}
 .oa-dir-num{color:var(--oa-muted);font-weight:500;font-variant-numeric:tabular-nums;margin-right:.35rem}
-.oa-dir-title{font-weight:600;font-size:.875rem;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oa-dir-title{font-weight:600;font-size:.875rem;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--oa-fg);text-decoration:none}
+.oa-dir-title::after{content:"";position:absolute;inset:0;border-radius:inherit}
+.oa-dir-title:focus-visible{outline:none}
+.oa-dir-title:focus-visible::after{box-shadow:inset 0 0 0 2px var(--oa-accent);border-radius:7px}
 .oa-dir-desc{grid-column:2/4;color:var(--oa-muted);font-size:.8rem;line-height:1.5;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .oa-dir-desc:empty{display:none}
 .oa-dir-meta{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;justify-content:flex-end;color:var(--oa-muted);font-size:.72rem;white-space:nowrap;font-variant-numeric:tabular-nums}
 .oa-dir-tag{border:1px solid var(--oa-border);border-radius:4px;padding:0 .3rem;font-size:.7rem;color:var(--oa-fg)}
+.oa-dir-pw{position:relative;z-index:1;display:inline-flex}
+.oa-dir-pw:hover,.oa-dir-pw:has(:focus-visible),.oa-dir-pw.oa-open{z-index:3}
+button.oa-dir-tag{font:inherit;font-size:.7rem;line-height:1.4;background:var(--oa-bg);cursor:pointer}
+button.oa-dir-tag:focus-visible{outline:none;border-color:var(--oa-accent);box-shadow:var(--oa-focus-ring)}
+.oa-dir-pop{display:none;position:absolute;top:100%;right:0;padding-top:.3rem}
+@media (hover:hover){.oa-dir-pw:hover .oa-dir-pop{display:block}}
+.oa-dir-pw:has(:focus-visible) .oa-dir-pop,.oa-dir-pw.oa-open .oa-dir-pop{display:block}
+.oa-dir-pop-in{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;width:max-content;max-width:calc(100vw - 2rem);padding:.4rem .5rem;border:1px solid var(--oa-border);border-radius:6px;background:var(--oa-bg);box-shadow:0 4px 14px rgb(0 0 0/.14);color:var(--oa-fg)}
+.oa-dir-pop code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8rem;user-select:all}
+.oa-dir-pop button{height:24px;padding:0 .6rem;border:1px solid var(--oa-border);border-radius:4px;background:var(--oa-surface);color:var(--oa-fg);font:inherit;font-size:.72rem;cursor:pointer}
+.oa-dir-pop .oa-dir-share{flex-basis:100%}
+.oa-dir-pop button:focus-visible{outline:none;border-color:var(--oa-accent);box-shadow:var(--oa-focus-ring)}
+@media (pointer:coarse){button.oa-dir-tag{padding:.3rem .55rem}.oa-dir-pop button{height:44px;padding:0 1rem}}
 .oa-dir-empty{margin:1rem 0;color:var(--oa-muted);font-size:.8rem}
-@media (max-width:52rem){.oa-dir-rows a{grid-template-columns:1.5rem minmax(0,1fr)}.oa-dir-meta{grid-column:2;justify-content:flex-start}.oa-dir-desc{grid-column:2}}
+@media (max-width:52rem){.oa-dir-rows li{grid-template-columns:1.5rem minmax(0,1fr)}.oa-dir-meta{grid-column:2;justify-content:flex-start}.oa-dir-desc{grid-column:2}.oa-dir-pop{right:auto;left:0}.oa-dir-pop-in{max-width:calc(100vw - 5rem)}}
 `;
 
 const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
@@ -4549,6 +4582,48 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
   function settle(){document.documentElement.classList.remove("oa-has-key")}
   var MESSAGES={denied:"That key is not valid.",limited:"Too many wrong keys. Wait a minute, then try again.",error:"Could not reach the server. Try again."};
   function span(cls,text){var el=document.createElement("span");el.className=cls;el.textContent=text;return el}
+  // Owner only: the API sends ownerPassword (ciphertext) for the owner key.
+  // It opens with a key derived (HKDF) from the raw owner key saved on this
+  // origin, like ownerDecrypt() on a password page. The text is decrypted
+  // only when the popover opens.
+  var pwKey=null;
+  function fromB64(s){var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
+  async function openPassword(copy){
+    if(!pwKey){
+      var raw=null;try{raw=localStorage.getItem("oa-owner-key")||localStorage.getItem("oa-key")}catch(e){}
+      if(!raw||raw.indexOf("oah_")===0)throw new Error("no owner key");
+      var te=new TextEncoder();
+      var ikm=await crypto.subtle.importKey("raw",te.encode(raw),"HKDF",false,["deriveKey"]);
+      pwKey=await crypto.subtle.deriveKey({name:"HKDF",hash:"SHA-256",salt:te.encode("open-artifacts"),info:te.encode("oa-owner-password-v1")},ikm,{name:"AES-GCM",length:256},false,["decrypt"]);
+    }
+    return new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:fromB64(copy.iv)},pwKey,fromB64(copy.data)));
+  }
+  function passwordTag(a){
+    if(!a.ownerPassword)return span("oa-dir-tag","Password not saved here");
+    var box=span("oa-dir-pw",""),tag=document.createElement("button"),pop=span("oa-dir-pop",""),inner=span("oa-dir-pop-in","");
+    var text=document.createElement("code"),copy=document.createElement("button"),share=document.createElement("button"),pw=null;
+    tag.type="button";tag.className="oa-dir-tag";tag.textContent="Password";tag.setAttribute("aria-expanded","false");
+    copy.type="button";copy.textContent="Copy";copy.hidden=true;text.textContent="\u2026";
+    share.type="button";share.className="oa-dir-share";share.textContent="Copy share link with password";share.hidden=true;
+    inner.appendChild(text);inner.appendChild(copy);inner.appendChild(share);pop.appendChild(inner);box.appendChild(tag);box.appendChild(pop);
+    function fill(){
+      if(pw!==null)return;pw="";
+      openPassword(a.ownerPassword).then(function(p){pw=p;text.textContent=p;copy.hidden=false;share.hidden=false}).catch(function(){text.textContent="Enter the owner key again to see it"});
+    }
+    box.addEventListener("pointerenter",fill);box.addEventListener("focusin",fill);
+    tag.addEventListener("click",function(){fill();var open=box.classList.toggle("oa-open");tag.setAttribute("aria-expanded",String(open))});
+    function copyText(btn,value,label){
+      function say(t){btn.textContent=t;setTimeout(function(){btn.textContent=label},2000)}
+      try{navigator.clipboard.writeText(value).then(function(){say("Copied")},function(){say("Copy failed")})}catch(e){say("Copy failed")}
+    }
+    copy.addEventListener("click",function(){copyText(copy,pw,"Copy")});
+    // The password goes in the fragment (#pw=), which never reaches the server.
+    share.addEventListener("click",function(){copyText(share,a.url+"#pw="+encodeURIComponent(pw),"Copy share link with password")});
+    return box;
+  }
+  document.addEventListener("click",function(e){
+    document.querySelectorAll(".oa-dir-pw.oa-open").forEach(function(b){if(!b.contains(e.target)){b.classList.remove("oa-open");b.firstChild.setAttribute("aria-expanded","false")}});
+  });
   function ago(iso){
     var t=Date.parse(iso);if(isNaN(t))return "";
     var s=(Date.now()-t)/1000;
@@ -4580,18 +4655,23 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
       if(l==="open"&&a.protected)return;
       shown++;
       var li=document.createElement("li"),link=document.createElement("a");
-      link.href="/a/"+encodeURIComponent(a.id);
+      link.href="/a/"+encodeURIComponent(a.id);link.className="oa-dir-title";link.textContent=a.title;
       var fav=span("oa-dir-fav",a.favicon);fav.setAttribute("aria-hidden","true");
       var meta=span("oa-dir-meta","");
       if(a.group)meta.appendChild(span("oa-dir-tag",a.group));
       else if(a.visibility==="private")meta.appendChild(span("oa-dir-tag","owner only"));
-      else meta.appendChild(span("oa-dir-tag","open link"));
-      if(a.protected)meta.appendChild(span("oa-dir-tag","Password"));
+      // A password page shows only its Password tag: "Anyone with link" would
+      // read as "no password needed".
+      else if(!a.protected)meta.appendChild(span("oa-dir-tag","Anyone with link"));
+      if("ownerPassword" in a)meta.appendChild(passwordTag(a));
+      else if(a.protected)meta.appendChild(span("oa-dir-tag","Password"));
       var time=document.createElement("time");time.dateTime=a.updatedAt;time.textContent=ago(a.updatedAt);time.title=new Date(a.updatedAt).toLocaleString();
       meta.appendChild(time);
-      var title=span("oa-dir-title",a.title);if(a.number)title.prepend(span("oa-dir-num","#"+a.number));
-      link.appendChild(fav);link.appendChild(title);link.appendChild(meta);link.appendChild(span("oa-dir-desc",a.description));
-      li.appendChild(link);rows.appendChild(li);
+      // The title link covers the whole row (.oa-dir-title::after); the
+      // password button sits above it, so it is not nested in the link.
+      if(a.number)link.prepend(span("oa-dir-num","#"+a.number));
+      li.appendChild(fav);li.appendChild(link);li.appendChild(meta);li.appendChild(span("oa-dir-desc",a.description));
+      rows.appendChild(li);
     });
     count.textContent=shown+" of "+data.length+" pages \\u00b7 "+(s==="asc"?"lowest number first":s==="desc"?"highest number first":"newest first")+(cut?" \\u00b7 list cut at "+cut+": older pages are not shown":"");
     empty.hidden=shown>0;

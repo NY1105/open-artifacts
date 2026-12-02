@@ -179,12 +179,18 @@ page; a viewer key: the pages in its scope). Without a key it lists nothing.
 The owner key also opens password pages. When the CLI that publishes a
 password page holds the owner key, it stores `ownerWrap`: the page key,
 encrypted with a key derived (HKDF) from the owner key. The owner's browser
-decrypts the page itself; the server still holds only ciphertext. For pages
-published before this, run once (a dry run without `--apply`; prints only ids
-and counts):
+decrypts the page itself; the server still holds only ciphertext. It also
+stores `ownerPassword`: the password, encrypted with another key derived from
+the owner key, so the owner can copy it from the directory (`/a/`). Only the
+owner key's directory list carries it; the owner's browser decrypts it. For
+pages published before this, run once (a dry run without `--apply`; prints only
+ids and counts). Pass several files to cover every project; for each page the
+saved password that opens its current version is used:
 
 ```sh
-node "$ARTIFACT_CLI" keys wrap-passwords --credentials <project>/.artifacts/credentials.json [--apply]
+node "$ARTIFACT_CLI" keys wrap-passwords --credentials <project>/.artifacts/credentials.json[,<file>...] [--apply]
+# every project under a folder:
+node "$ARTIFACT_CLI" keys wrap-passwords --credentials "$(find <folder> -path '*/.artifacts/credentials.json' -not -path '*/node_modules/*' | paste -sd, -)"
 ```
 
 A leaked owner key opens every page, including every password page. After a

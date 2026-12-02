@@ -9,6 +9,7 @@ import type {
   EncryptionParams,
   HandoffCreateInput,
   HandoffMeta,
+  OwnerPassword,
   OwnerWrap,
   UpdateInput,
   VersionMeta,
@@ -26,6 +27,9 @@ export interface ArtifactRecord extends ArtifactMeta {
   stateMode: StateMode | null;
   // Short stable doc number (#N), from doc_numbers. Never reused.
   number: number | null;
+  // The owner's copy of the current version's password (ciphertext), or null.
+  // Listed for the owner key only (src/keys.ts GET /api/artifacts).
+  ownerPassword: OwnerPassword | null;
 }
 
 // Who may write a page's state: "owner" (write token or owner key), "keys"
@@ -125,6 +129,13 @@ export interface ArtifactStore {
   hasActiveOwnerKey(): Promise<boolean>;
   // Adds the owner's copy of the page key to one encrypted version.
   setOwnerWrap(id: string, version: number, wrap: OwnerWrap): Promise<boolean>;
+  // Sets the owner's copy of the password, only while `version` is current
+  // and encrypted (a later publish replaces or clears it).
+  setOwnerPassword(
+    id: string,
+    version: number,
+    copy: OwnerPassword,
+  ): Promise<boolean>;
   revokeAccessKey(id: string): Promise<boolean>;
   listComments(artifactId: string): Promise<CommentMeta[]>;
   addComment(
@@ -231,7 +242,8 @@ const SCHEMA = [
     org_id TEXT,
     visibility TEXT NOT NULL DEFAULT 'public',
     state_mode TEXT,
-    number INTEGER
+    number INTEGER,
+    owner_password TEXT
   )`,
   DOC_NUMBERS,
   `CREATE TABLE IF NOT EXISTS versions (
@@ -396,6 +408,7 @@ const MIGRATIONS = [
   )`,
   // Server-stored page state (src/state-api.ts).
   `ALTER TABLE artifacts ADD COLUMN state_mode TEXT`,
+  `ALTER TABLE artifacts ADD COLUMN owner_password TEXT`,
   `CREATE TABLE IF NOT EXISTS page_state (
     artifact_id TEXT NOT NULL,
     key TEXT NOT NULL,
@@ -559,6 +572,7 @@ interface ArtifactRow {
   visibility: string;
   state_mode: string | null;
   number: number | null;
+  owner_password: string | null;
 }
 
 function toRecord(row: ArtifactRow): ArtifactRecord {
@@ -579,8 +593,16 @@ function toRecord(row: ArtifactRow): ArtifactRecord {
     visibility: (row.visibility ?? "public") as Visibility,
     stateMode: (row.state_mode ?? null) as StateMode | null,
     number: row.number ?? null,
+    ownerPassword: row.owner_password
+      ? (JSON.parse(row.owner_password) as OwnerPassword)
+      : null,
   };
 }
+
+const ownerPasswordColumn = (input: { encrypted: EncryptionParams | null }) =>
+  input.encrypted?.ownerPassword
+    ? JSON.stringify(input.encrypted.ownerPassword)
+    : null;
 
 interface AccessKeyRow {
   id: string;
@@ -708,8 +730,8 @@ export class D1R2Store implements ArtifactStore {
         .bind(id),
       this.db
         .prepare(
-          `INSERT INTO artifacts (id, token_hash, channel_hash, title, description, favicon, format, encrypted, current_version, created_at, updated_at, owner_id, org_id, visibility, number)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, (SELECT n FROM doc_numbers WHERE artifact_id = ?))`,
+          `INSERT INTO artifacts (id, token_hash, channel_hash, title, description, favicon, format, encrypted, current_version, created_at, updated_at, owner_id, org_id, visibility, number, owner_password)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, (SELECT n FROM doc_numbers WHERE artifact_id = ?), ?)`,
         )
         .bind(
           id,
@@ -726,6 +748,7 @@ export class D1R2Store implements ArtifactStore {
           grant.orgId,
           grant.visibility,
           id,
+          ownerPasswordColumn(input),
         ),
       this.db
         .prepare(
@@ -771,6 +794,7 @@ export class D1R2Store implements ArtifactStore {
       visibility: grant.visibility,
       stateMode: null,
       number,
+      ownerPassword: input.encrypted?.ownerPassword ?? null,
     };
   }
 
@@ -888,7 +912,7 @@ export class D1R2Store implements ArtifactStore {
     const claimed = await this.db
       .prepare(
         `UPDATE artifacts
-         SET title = ?, description = ?, favicon = ?, format = ?, encrypted = ?, current_version = ?, updated_at = ?
+         SET title = ?, description = ?, favicon = ?, format = ?, encrypted = ?, owner_password = ?, current_version = ?, updated_at = ?
          WHERE id = ? AND current_version = ?`,
       )
       .bind(
@@ -897,6 +921,7 @@ export class D1R2Store implements ArtifactStore {
         input.favicon ?? record.favicon,
         input.format ?? record.format,
         input.encrypted ? 1 : 0,
+        ownerPasswordColumn(input),
         version,
         now,
         record.id,
@@ -967,7 +992,7 @@ export class D1R2Store implements ArtifactStore {
     const claimed = await this.db
       .prepare(
         `UPDATE artifacts
-         SET title = ?, description = ?, favicon = ?, format = ?, encrypted = ?, updated_at = ?
+         SET title = ?, description = ?, favicon = ?, format = ?, encrypted = ?, owner_password = ?, updated_at = ?
          WHERE id = ? AND current_version = ? AND updated_at = ?`,
       )
       .bind(
@@ -976,6 +1001,7 @@ export class D1R2Store implements ArtifactStore {
         favicon,
         format,
         encrypted ? 1 : 0,
+        ownerPasswordColumn(input),
         now,
         record.id,
         record.currentVersion,
@@ -1303,6 +1329,21 @@ export class D1R2Store implements ArtifactStore {
       customMetadata: object.customMetadata,
     });
     return true;
+  }
+
+  async setOwnerPassword(
+    id: string,
+    version: number,
+    copy: OwnerPassword,
+  ): Promise<boolean> {
+    await ensureSchema(this.db);
+    const result = await this.db
+      .prepare(
+        "UPDATE artifacts SET owner_password = ? WHERE id = ? AND current_version = ? AND encrypted = 1",
+      )
+      .bind(JSON.stringify(copy), id, version)
+      .run();
+    return result.meta.changes > 0;
   }
 
   async revokeAccessKey(id: string): Promise<boolean> {
