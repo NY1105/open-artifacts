@@ -44,7 +44,9 @@ Feature: Directory of artifacts
     Then its old copy is cleared, so a stale password never shows
 
   Scenario: Visibility tags read as labels
-    Then a link page is tagged "Anyone with link" and an owner page "owner only"
+    Then a link page without a password is tagged "Anyone with link"
+    And a password page shows only its "Password" tag, not "Anyone with link"
+    And an owner page is tagged "owner only"
     And clicking anywhere on a row, except the Password tag, opens the page
 
   Scenario: Search and filter

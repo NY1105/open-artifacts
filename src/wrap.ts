@@ -4639,7 +4639,9 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
       var meta=span("oa-dir-meta","");
       if(a.group)meta.appendChild(span("oa-dir-tag",a.group));
       else if(a.visibility==="private")meta.appendChild(span("oa-dir-tag","owner only"));
-      else meta.appendChild(span("oa-dir-tag","Anyone with link"));
+      // A password page shows only its Password tag: "Anyone with link" would
+      // read as "no password needed".
+      else if(!a.protected)meta.appendChild(span("oa-dir-tag","Anyone with link"));
       if("ownerPassword" in a)meta.appendChild(passwordTag(a));
       else if(a.protected)meta.appendChild(span("oa-dir-tag","Password"));
       var time=document.createElement("time");time.dateTime=a.updatedAt;time.textContent=ago(a.updatedAt);time.title=new Date(a.updatedAt).toLocaleString();
