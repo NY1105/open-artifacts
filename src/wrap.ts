@@ -797,28 +797,34 @@ const THEME_SCRIPT = `
 (function(){
   var root=document.documentElement,KEY="oa-theme",saved=null;
   try{saved=localStorage.getItem(KEY)}catch(e){}
-  if(saved==="light"||saved==="dark"){
-    root.setAttribute("data-theme",saved);
-  }else{
-    var dark=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;
-    root.setAttribute("data-theme",dark?"dark":"light");
-  }
+  if(saved!=="light"&&saved!=="dark")saved=null;
+  var mq=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)");
+  function system(){return mq&&mq.matches?"dark":"light"}
   var btn=document.getElementById("oa-theme-toggle");
-  if(!btn)return;
   function paint(){
     var t=root.getAttribute("data-theme");
     btn.innerHTML=(t==="dark"?${JSON.stringify(MOON_SVG)}:${JSON.stringify(SUN_SVG)})+'<span class="oa-header-action-label">Theme</span>';
-    btn.title="Theme: "+(t||"auto")+" (T)";
+    btn.title="Theme: "+t+(saved?"":", follows system")+" (T)";
     btn.setAttribute("aria-label",t==="dark"?"Switch to light theme":"Switch to dark theme");
   }
-  btn.addEventListener("click",function(){
-    var t=root.getAttribute("data-theme");
-    var next=t==="dark"?"light":"dark";
-    root.setAttribute("data-theme",next);
-    try{localStorage.setItem(KEY,next)}catch(e){}
-    paint();
+  function apply(t){
+    root.setAttribute("data-theme",t);
+    if(btn)paint();
     // Keep the sandboxed frame on the same theme (pins/highlights use frame tokens).
-    if(typeof window.__oaToFrame==="function")window.__oaToFrame({type:"oa:theme",theme:next});
+    if(typeof window.__oaToFrame==="function")window.__oaToFrame({type:"oa:theme",theme:t});
+  }
+  root.setAttribute("data-theme",saved||system());
+  // No pick saved: follow the system, live, without a reload. Inside the
+  // artifact frame the host owns the theme and relays it (oa:theme).
+  if(mq&&mq.addEventListener&&window.parent===window)mq.addEventListener("change",function(){if(!saved)apply(system())});
+  if(!btn)return;
+  btn.addEventListener("click",function(){
+    var next=root.getAttribute("data-theme")==="dark"?"light":"dark";
+    // A pick wins and is remembered; picking the system's own theme clears
+    // it, so the page follows the system again.
+    saved=next===system()?null:next;
+    try{if(saved)localStorage.setItem(KEY,saved);else localStorage.removeItem(KEY)}catch(e){}
+    apply(next);
   });
   paint();
 })();
@@ -3521,17 +3527,21 @@ function oaOpenFromFrame(href){
   window.open(u.href,"_blank","noopener,noreferrer");
 }`;
 
-// Key page: it has no full bridge, only link hand-off. Same window-identity
-// guard as the host bridge.
+// Key page: it has no full bridge, only link hand-off and the theme. Same
+// window-identity guard as the host bridge.
 const KEY_FRAME_LINKS_SCRIPT = `
 (function(){
   var frame=document.getElementById("oa-frame");
   if(!frame)return;
   ${OPEN_FROM_FRAME}
+  function post(msg){if(frame.contentWindow)frame.contentWindow.postMessage(msg,"*")}
+  window.__oaToFrame=post;
   window.addEventListener("message",function(e){
     if(e.source!==frame.contentWindow)return;
     var msg=e.data;
-    if(msg&&typeof msg==="object"&&msg.type==="oa:open"&&typeof msg.href==="string")oaOpenFromFrame(msg.href);
+    if(!msg||typeof msg!=="object")return;
+    if(msg.type==="oa:ready")post({type:"oa:theme",theme:document.documentElement.getAttribute("data-theme")||"light"});
+    else if(msg.type==="oa:open"&&typeof msg.href==="string")oaOpenFromFrame(msg.href);
   });
 })();
 `;
