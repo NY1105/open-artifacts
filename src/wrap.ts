@@ -4336,7 +4336,7 @@ const error=document.getElementById("oa-error");
 // The link's password first; if it is wrong, the owner key, else the normal
 // password box (with a note that the link's password did not work).
 (linkPassword===null?Promise.reject(null):decrypt(linkPassword)).catch(function(){
-  if(linkPassword!==null)error.textContent="The password in the link didn\u2019t work. Type it below.";
+  if(linkPassword!==null)error.textContent="The password in the link did not work. Type it in the box.";
   return ownerDecrypt();
 }).then(function(content){if(content!==null)show(content)}).catch(function(){});
 form.addEventListener("submit",async function(event){
