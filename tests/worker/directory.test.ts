@@ -12,6 +12,15 @@ const rand = (tag: string) =>
   `oak_${tag}_${[...crypto.getRandomValues(new Uint8Array(20))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 const OWNER = rand("owner");
 const TEAM = rand("team");
+const ALL = rand("all");
+const ENVELOPE = {
+  salt: "AAAAAAAAAAAAAAAAAAAAAA==",
+  iv: "AAAAAAAAAAAAAAAA",
+  iterations: 600000,
+};
+// Ciphertext-shaped dummy (12-byte IV, 17+ bytes of data).
+const COPY = { iv: "BBBBBBBBBBBBBBBB", data: "CCCCCCCCCCCCCCCCCCCCCCCCCCCC" };
+const COPY2 = { iv: "DDDDDDDDDDDDDDDD", data: "EEEEEEEEEEEEEEEEEEEEEEEE" };
 
 type Bindings = AppContext["Bindings"];
 let keyEnv: Bindings;
@@ -66,6 +75,15 @@ beforeAll(async () => {
       keyHash: await sha256Hex(TEAM),
     }),
   });
+  await call("/api/keys", OWNER, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      label: "all",
+      scope: { all: true },
+      keyHash: await sha256Hex(ALL),
+    }),
+  });
   ids.team = await publish("Dir team page", {
     visibility: "org",
     orgId: "team",
@@ -78,13 +96,30 @@ beforeAll(async () => {
   ids.public = await publish("Dir public page");
   ids.locked = await publish("Dir locked page", {
     content: "AAAA",
-    encrypted: {
-      salt: "AAAAAAAAAAAAAAAAAAAAAA==",
-      iv: "AAAAAAAAAAAAAAAA",
-      iterations: 600000,
-    },
+    encrypted: ENVELOPE,
+  });
+  ids.copied = await publish("Dir copied page", {
+    content: "AAAA",
+    encrypted: { ...ENVELOPE, ownerPassword: COPY },
   });
 });
+
+async function listed(key: string) {
+  const res = await call("/api/artifacts", key);
+  const text = await res.text();
+  const { artifacts } = JSON.parse(text) as {
+    artifacts: (Row & { ownerPassword?: unknown })[];
+  };
+  return { text, byId: new Map(artifacts.map((a) => [a.id, a])) };
+}
+
+function patch(id: string, key: string | undefined, body: unknown) {
+  return call(`/api/artifacts/${id}`, key, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
 
 describe("list page at /a/", () => {
   it("serves an empty shell with only the key box, nothing inlined", async () => {
@@ -170,6 +205,102 @@ describe("GET /api/artifacts", () => {
       const text = await (await call("/api/artifacts", key)).text();
       expect(text).not.toContain(key);
     }
+  });
+});
+
+describe("the owner's copy of a page password", () => {
+  it("is listed for the owner key only, as ciphertext or null", async () => {
+    const owner = await listed(OWNER);
+    expect(owner.byId.get(ids.copied)?.ownerPassword).toEqual(COPY);
+    // A password page with no saved copy: null, so the page can say so.
+    expect(owner.byId.get(ids.locked)?.ownerPassword).toBeNull();
+    // Pages without a password never carry the field.
+    expect(owner.byId.get(ids.public)).not.toHaveProperty("ownerPassword");
+    // A viewer key that sees the password pages gets no copy at all.
+    const all = await listed(ALL);
+    expect(all.byId.get(ids.copied)?.protected).toBe(true);
+    expect(all.text).not.toContain("ownerPassword");
+    expect(all.text).not.toContain(COPY.data);
+    expect((await listed(TEAM)).text).not.toContain("ownerPassword");
+  });
+
+  it("never reaches the page, its envelope or its metadata", async () => {
+    for (const path of [
+      `/a/${ids.copied}`,
+      `/api/artifacts/${ids.copied}`,
+      `/api/artifacts/${ids.copied}/raw`,
+    ]) {
+      for (const key of [undefined, OWNER]) {
+        const text = await (await call(path, key)).text();
+        expect(text, path).not.toContain(COPY.data);
+      }
+    }
+  });
+
+  it("refuses a malformed copy", async () => {
+    const res = await call("/api/artifacts", undefined, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        content: "AAAA",
+        title: "bad",
+        encrypted: { ...ENVELOPE, ownerPassword: { iv: "x", data: "y" } },
+      }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("PATCH sets it for the current version: owner yes, viewer, stale or plain no", async () => {
+    const id = await publish("Dir patched page", {
+      content: "AAAA",
+      encrypted: ENVELOPE,
+    });
+    expect(
+      (await patch(id, ALL, { ownerPassword: COPY2, version: 1 })).status,
+    ).toBe(404);
+    expect(
+      (await patch(ids.public, OWNER, { ownerPassword: COPY2, version: 1 }))
+        .status,
+    ).toBe(400);
+    expect(
+      (await patch(id, OWNER, { ownerPassword: { iv: "x" }, version: 1 }))
+        .status,
+    ).toBe(400);
+    const ok = await patch(id, OWNER, { ownerPassword: COPY2, version: 1 });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ id, version: 1, ownerPassword: true });
+    expect((await listed(OWNER)).byId.get(id)?.ownerPassword).toEqual(COPY2);
+  });
+
+  it("a new version without a copy clears it, so a stale password never shows", async () => {
+    const created = await call("/api/artifacts", undefined, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        content: "AAAA",
+        title: "Dir republished page",
+        favicon: "📊",
+        encrypted: { ...ENVELOPE, ownerPassword: COPY },
+      }),
+    });
+    const { id, writeToken } = (await created.json()) as {
+      id: string;
+      writeToken: string;
+    };
+    const put = await call(`/api/artifacts/${id}`, undefined, {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${writeToken}`,
+      },
+      body: JSON.stringify({ content: "BBBB", encrypted: ENVELOPE }),
+    });
+    expect(put.status).toBe(200);
+    expect((await listed(OWNER)).byId.get(id)?.ownerPassword).toBeNull();
+    // An old version can no longer take a copy.
+    expect(
+      (await patch(id, OWNER, { ownerPassword: COPY, version: 1 })).status,
+    ).toBe(400);
   });
 });
 

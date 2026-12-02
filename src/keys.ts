@@ -247,6 +247,12 @@ keysApi.get("/artifacts", async (c) => {
       protected: record.encrypted,
       visibility: record.visibility,
       group: record.orgId,
+      // Owner key only: the owner's copy of the password (ciphertext, opened
+      // in the owner's browser), null when none was saved. Viewer keys never
+      // get the field.
+      ...(grant.kind === "owner" && record.encrypted
+        ? { ownerPassword: record.ownerPassword }
+        : {}),
     }));
   return c.json({ artifacts, cut, cap: DIRECTORY_CAP });
 });

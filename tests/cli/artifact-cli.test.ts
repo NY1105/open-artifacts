@@ -16,7 +16,7 @@ import { platform, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { viewerOwnerDecrypt } from "./owner-decrypt.js";
+import { directoryOpenPassword, viewerOwnerDecrypt } from "./owner-decrypt.js";
 
 function buildCliLoginUrl(
   apiUrl: string,
@@ -2619,6 +2619,15 @@ describe("Recipe publishing", () => {
       "Recipe report",
     );
     await expect(viewerOwnerDecrypt(envelope, `${owner}x`)).rejects.toThrow();
+    // The owner's copy of the password opens in the directory's own code.
+    const copy = (
+      body.encrypted as unknown as {
+        ownerPassword: { iv: string; data: string };
+      }
+    ).ownerPassword;
+    expect(JSON.stringify(body)).not.toContain("correct horse");
+    expect(await directoryOpenPassword(copy, owner)).toBe("correct horse");
+    await expect(directoryOpenPassword(copy, `${owner}x`)).rejects.toThrow();
   });
 
   it("sends no owner copy without an owner key", async () => {
@@ -2631,6 +2640,9 @@ describe("Recipe publishing", () => {
     });
     expect(
       (requests[0].body.encrypted as Record<string, unknown>).ownerWrap,
+    ).toBeUndefined();
+    expect(
+      (requests[0].body.encrypted as Record<string, unknown>).ownerPassword,
     ).toBeUndefined();
   });
 

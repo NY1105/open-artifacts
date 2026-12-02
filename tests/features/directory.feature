@@ -28,6 +28,25 @@ Feature: Directory of artifacts
     When the owner key calls GET /api/artifacts
     Then every page is listed with title, description, last update, protected flag, group and link
 
+  Scenario: The owner copies a page password from the list
+    Given a password page published with the owner key on the publishing machine
+    When the owner key calls GET /api/artifacts
+    Then that row carries the owner's copy of the password, as ciphertext
+    And a password page without a saved copy carries null
+    And a viewer key's list never carries the field, even for pages it sees
+    When the owner hovers, focuses or taps the "Password" tag
+    Then the password shows, decrypted in the browser, with a Copy button
+    And one click copies it and the button says "Copied"
+    And a password page without a saved copy shows "Password not saved here"
+
+  Scenario: A new version replaces the password copy
+    When a password page is republished without a copy
+    Then its old copy is cleared, so a stale password never shows
+
+  Scenario: Visibility tags read as labels
+    Then a link page is tagged "Anyone with link" and an owner page "owner only"
+    And clicking anywhere on a row, except the Password tag, opens the page
+
   Scenario: Search and filter
     Given the owner's list
     When the viewer types in the search box or picks a group or protection filter
