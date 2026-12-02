@@ -50,3 +50,17 @@ Feature: Password-protected artifacts
     When the agent runs the artifact script with validate
     Then the build fails naming both the recipes.local/ rule and the fragments.local/
       rule in a single message, so the author moves everything in one attempt
+
+  Scenario: A share link carries the password in the fragment
+    Given a link of the form /a/<id>#pw=<password>
+    When anyone opens it
+    Then the page reads the password from the fragment, which never reaches the server
+    And removes it from the address bar before anything else runs
+    And unlocks the page in the browser
+    And a wrong password in the link shows the normal password box with a note
+    And any other fragment (#intro, #pwx=1) is left alone
+
+  Scenario: The owner copies a share link from the directory
+    Given the owner sees a page's password in the directory
+    When the owner clicks "Copy share link with password"
+    Then the clipboard holds the page URL plus #pw=<password>, URL-encoded

@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   directoryOpenPassword,
+  unlockLinkPassword,
   viewerHeaderKey,
   viewerOwnerDecrypt,
 } from "./owner-decrypt.js";
@@ -303,6 +304,30 @@ describe("keys wrap-passwords", () => {
     expect(out.text).not.toContain(fake);
     expect(out.text).not.toContain("FAKE");
     expect(patches).toHaveLength(0);
+  });
+});
+
+describe("a share link with the password in the fragment", () => {
+  it("reads #pw=, decodes it and removes it from the address bar", async () => {
+    const pw = "dummy pw/&#=ü";
+    const read = await unlockLinkPassword(`#pw=${encodeURIComponent(pw)}`);
+    expect(read).toEqual({ password: pw, url: "/a/AAAAAAAAAAAA?v=2" });
+  });
+
+  it("leaves any other fragment alone", async () => {
+    for (const hash of ["", "#intro", "#pwx=1", "#section-pw=1"]) {
+      expect(await unlockLinkPassword(hash)).toEqual({
+        password: null,
+        url: `/a/AAAAAAAAAAAA?v=2${hash}`,
+      });
+    }
+  });
+
+  it("strips a broken #pw= but tries nothing", async () => {
+    expect(await unlockLinkPassword("#pw=%E0%A4%A")).toEqual({
+      password: null,
+      url: "/a/AAAAAAAAAAAA?v=2",
+    });
   });
 });
 

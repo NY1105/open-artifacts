@@ -4273,6 +4273,17 @@ export function unlockShell(options: UnlockShellOptions): string {
   });
 
   const unlockScript = `
+// A share link may carry the password in the fragment: /a/<id>#pw=<password>.
+// A fragment never reaches the server, its logs or a Referer. It is removed
+// from the address bar before anything else runs, so a copied or bookmarked
+// URL no longer holds it.
+function passwordFromLink(){
+  const m=/^#pw=(.*)$/.exec(location.hash);
+  if(!m)return null;
+  history.replaceState(null,"",location.pathname+location.search);
+  try{return decodeURIComponent(m[1])}catch(e){return null}
+}
+const linkPassword=passwordFromLink();
 const OA = {
   envelope: ${jsonForInlineScript(envelope)},
   format: ${jsonForInlineScript(format)},
@@ -4322,7 +4333,12 @@ const form=document.getElementById("oa-form");
 const input=document.getElementById("oa-password");
 const button=document.getElementById("oa-submit");
 const error=document.getElementById("oa-error");
-ownerDecrypt().then(function(content){if(content!==null)show(content)}).catch(function(){});
+// The link's password first; if it is wrong, the owner key, else the normal
+// password box (with a note that the link's password did not work).
+(linkPassword===null?Promise.reject(null):decrypt(linkPassword)).catch(function(){
+  if(linkPassword!==null)error.textContent="The password in the link didn\u2019t work. Type it below.";
+  return ownerDecrypt();
+}).then(function(content){if(content!==null)show(content)}).catch(function(){});
 form.addEventListener("submit",async function(event){
   event.preventDefault();
   error.textContent="";
@@ -4541,13 +4557,14 @@ button.oa-dir-tag:focus-visible{outline:none;border-color:var(--oa-accent);box-s
 .oa-dir-pop{display:none;position:absolute;top:100%;right:0;padding-top:.3rem}
 @media (hover:hover){.oa-dir-pw:hover .oa-dir-pop{display:block}}
 .oa-dir-pw:has(:focus-visible) .oa-dir-pop,.oa-dir-pw.oa-open .oa-dir-pop{display:block}
-.oa-dir-pop-in{display:flex;align-items:center;gap:.5rem;padding:.4rem .5rem;border:1px solid var(--oa-border);border-radius:6px;background:var(--oa-bg);box-shadow:0 4px 14px rgb(0 0 0/.14);color:var(--oa-fg)}
+.oa-dir-pop-in{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;width:max-content;max-width:calc(100vw - 2rem);padding:.4rem .5rem;border:1px solid var(--oa-border);border-radius:6px;background:var(--oa-bg);box-shadow:0 4px 14px rgb(0 0 0/.14);color:var(--oa-fg)}
 .oa-dir-pop code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8rem;user-select:all}
 .oa-dir-pop button{height:24px;padding:0 .6rem;border:1px solid var(--oa-border);border-radius:4px;background:var(--oa-surface);color:var(--oa-fg);font:inherit;font-size:.72rem;cursor:pointer}
+.oa-dir-pop .oa-dir-share{flex-basis:100%}
 .oa-dir-pop button:focus-visible{outline:none;border-color:var(--oa-accent);box-shadow:var(--oa-focus-ring)}
 @media (pointer:coarse){button.oa-dir-tag{padding:.3rem .55rem}.oa-dir-pop button{height:44px;padding:0 1rem}}
 .oa-dir-empty{margin:1rem 0;color:var(--oa-muted);font-size:.8rem}
-@media (max-width:52rem){.oa-dir-rows li{grid-template-columns:1.5rem minmax(0,1fr)}.oa-dir-meta{grid-column:2;justify-content:flex-start}.oa-dir-desc{grid-column:2}.oa-dir-pop{right:auto;left:0}}
+@media (max-width:52rem){.oa-dir-rows li{grid-template-columns:1.5rem minmax(0,1fr)}.oa-dir-meta{grid-column:2;justify-content:flex-start}.oa-dir-desc{grid-column:2}.oa-dir-pop{right:auto;left:0}.oa-dir-pop-in{max-width:calc(100vw - 5rem)}}
 `;
 
 const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
@@ -4584,20 +4601,24 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
   function passwordTag(a){
     if(!a.ownerPassword)return span("oa-dir-tag","Password not saved here");
     var box=span("oa-dir-pw",""),tag=document.createElement("button"),pop=span("oa-dir-pop",""),inner=span("oa-dir-pop-in","");
-    var text=document.createElement("code"),copy=document.createElement("button"),pw=null;
+    var text=document.createElement("code"),copy=document.createElement("button"),share=document.createElement("button"),pw=null;
     tag.type="button";tag.className="oa-dir-tag";tag.textContent="Password";tag.setAttribute("aria-expanded","false");
     copy.type="button";copy.textContent="Copy";copy.hidden=true;text.textContent="\u2026";
-    inner.appendChild(text);inner.appendChild(copy);pop.appendChild(inner);box.appendChild(tag);box.appendChild(pop);
+    share.type="button";share.className="oa-dir-share";share.textContent="Copy share link with password";share.hidden=true;
+    inner.appendChild(text);inner.appendChild(copy);inner.appendChild(share);pop.appendChild(inner);box.appendChild(tag);box.appendChild(pop);
     function fill(){
       if(pw!==null)return;pw="";
-      openPassword(a.ownerPassword).then(function(p){pw=p;text.textContent=p;copy.hidden=false}).catch(function(){text.textContent="Enter the owner key again to see it"});
+      openPassword(a.ownerPassword).then(function(p){pw=p;text.textContent=p;copy.hidden=false;share.hidden=false}).catch(function(){text.textContent="Enter the owner key again to see it"});
     }
     box.addEventListener("pointerenter",fill);box.addEventListener("focusin",fill);
     tag.addEventListener("click",function(){fill();var open=box.classList.toggle("oa-open");tag.setAttribute("aria-expanded",String(open))});
-    copy.addEventListener("click",function(){
-      function say(t){copy.textContent=t;setTimeout(function(){copy.textContent="Copy"},2000)}
-      try{navigator.clipboard.writeText(pw).then(function(){say("Copied")},function(){say("Copy failed")})}catch(e){say("Copy failed")}
-    });
+    function copyText(btn,value,label){
+      function say(t){btn.textContent=t;setTimeout(function(){btn.textContent=label},2000)}
+      try{navigator.clipboard.writeText(value).then(function(){say("Copied")},function(){say("Copy failed")})}catch(e){say("Copy failed")}
+    }
+    copy.addEventListener("click",function(){copyText(copy,pw,"Copy")});
+    // The password goes in the fragment (#pw=), which never reaches the server.
+    share.addEventListener("click",function(){copyText(share,a.url+"#pw="+encodeURIComponent(pw),"Copy share link with password")});
     return box;
   }
   document.addEventListener("click",function(e){

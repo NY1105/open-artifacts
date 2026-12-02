@@ -114,3 +114,47 @@ export async function directoryOpenPassword(
     },
   ) as Promise<string>;
 }
+
+// Runs the password page's own passwordFromLink() (src/wrap.ts unlockShell)
+// against a fake address bar: returns what it read and the URL left behind.
+export async function unlockLinkPassword(
+  hash: string,
+): Promise<{ password: string | null; url: string }> {
+  const wrap = (await import(WRAP)) as {
+    unlockShell: (options: Record<string, unknown>) => string;
+  };
+  const html = wrap.unlockShell({
+    title: "T",
+    description: "",
+    favicon: "🔒",
+    format: "html",
+    url: "http://x.test/a/A",
+    ogImage: "http://x.test/og/A",
+    brand: { name: "Open Artifacts", wordmark: "OPEN ARTIFACTS", tagline: "t" },
+    branded: false,
+    brandUrl: null,
+    artifactId: "AAAAAAAAAAAA",
+    comments: [],
+    envelope: { salt: "AA==", iv: "AA==", iterations: 1000, ciphertext: "" },
+    nonce: "bm9uY2U=",
+    versions: [],
+    currentVersion: 1,
+    canManage: false,
+    visibility: "public",
+  });
+  const fn = html.match(/function passwordFromLink\(\)\{[\s\S]*?\n\}/)?.[0];
+  if (!fn) throw new Error("passwordFromLink not found");
+  const location = { pathname: "/a/AAAAAAAAAAAA", search: "?v=2", hash };
+  let url = `${location.pathname}${location.search}${hash}`;
+  const history = {
+    replaceState: (_s: unknown, _t: string, next: string) => {
+      url = next;
+    },
+  };
+  const password = runInNewContext(`${fn}\npasswordFromLink()`, {
+    location,
+    history,
+    decodeURIComponent,
+  }) as string | null;
+  return { password, url };
+}
