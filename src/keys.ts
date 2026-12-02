@@ -238,6 +238,7 @@ keysApi.get("/artifacts", async (c) => {
     .filter((record) => canViewWithKey(grant, record))
     .map((record) => ({
       id: record.id,
+      number: record.number,
       url: artifactUrl(c, record.id),
       title: record.title,
       description: record.description,

@@ -22,6 +22,14 @@ Feature: View an artifact
     Then the page responds to prefers-color-scheme
     And a data-theme attribute on the root element overrides the OS scheme
 
+  Scenario: The theme follows the system until the viewer picks one
+    Given the viewer has not picked a theme
+    When the system switches between light and dark while a page is open
+    Then the page and the artifact frame switch with it, without a reload
+    When the viewer picks a theme with the toggle
+    Then that pick wins over the system and is remembered in this browser
+    And picking the theme the system already uses goes back to following the system
+
   Scenario: The artifact presents as a sheet on a quiet backdrop
     Given a published HTML artifact
     When I GET /a/:id/frame

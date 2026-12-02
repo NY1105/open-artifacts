@@ -363,6 +363,9 @@ describe("GET /a/:id (plain HTML) — host page", () => {
     expect(html).toContain("inset:-6px");
     expect(html).toContain("Switch to light theme");
     expect(html).toContain("Switch to dark theme");
+    // tests/features/view.feature: follows the system live until a pick.
+    expect(html).toContain('addEventListener("change"');
+    expect(html).toContain("localStorage.removeItem(KEY)");
   });
 
   it("names its title with a reserved class author CSS cannot match", async () => {
