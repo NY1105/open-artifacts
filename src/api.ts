@@ -473,6 +473,7 @@ api.get("/artifacts/:id", async (c) => {
   }
   return c.json({
     id: record.id,
+    number: record.number,
     url: artifactUrl(c, record.id),
     title: record.title,
     description: record.description,

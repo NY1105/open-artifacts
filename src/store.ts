@@ -24,6 +24,8 @@ export interface ArtifactRecord extends ArtifactMeta {
   visibility: Visibility;
   // Server-stored page state (src/state-api.ts). null: off for this page.
   stateMode: StateMode | null;
+  // Short stable doc number (#N), from doc_numbers. Never reused.
+  number: number | null;
 }
 
 // Who may write a page's state: "owner" (write token or owner key), "keys"
@@ -193,6 +195,25 @@ export interface ArtifactStore {
   >;
 }
 
+// Doc numbers (#N): this table hands out each number once. AUTOINCREMENT
+// never reuses a number, even after the page that held it is deleted.
+// artifacts.number copies it so every read stays a plain SELECT *.
+const DOC_NUMBERS = `CREATE TABLE IF NOT EXISTS doc_numbers (
+    n INTEGER PRIMARY KEY AUTOINCREMENT,
+    artifact_id TEXT NOT NULL UNIQUE
+  )`;
+
+// Numbers every page that has none, oldest first. Runs as a migration (the
+// backfill) and again before each create, so a page an older Worker version
+// published during a deploy still gets its number on the next publish.
+// ponytail: two scans of artifacts per publish; index number if it gets slow.
+const NUMBER_UNNUMBERED = [
+  `INSERT OR IGNORE INTO doc_numbers (artifact_id)
+    SELECT id FROM artifacts WHERE number IS NULL ORDER BY created_at, id`,
+  `UPDATE artifacts SET number = (SELECT n FROM doc_numbers WHERE artifact_id = artifacts.id)
+    WHERE number IS NULL`,
+];
+
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS artifacts (
     id TEXT PRIMARY KEY,
@@ -209,8 +230,10 @@ const SCHEMA = [
     owner_id TEXT NOT NULL DEFAULT '',
     org_id TEXT,
     visibility TEXT NOT NULL DEFAULT 'public',
-    state_mode TEXT
+    state_mode TEXT,
+    number INTEGER
   )`,
+  DOC_NUMBERS,
   `CREATE TABLE IF NOT EXISTS versions (
     artifact_id TEXT NOT NULL,
     version INTEGER NOT NULL,
@@ -381,6 +404,9 @@ const MIGRATIONS = [
     updated_at TEXT NOT NULL,
     PRIMARY KEY (artifact_id, key)
   )`,
+  `ALTER TABLE artifacts ADD COLUMN number INTEGER`,
+  DOC_NUMBERS,
+  ...NUMBER_UNNUMBERED,
 ];
 
 // After the ALTERs above add columns to existing rows with empty defaults,
@@ -532,6 +558,7 @@ interface ArtifactRow {
   org_id: string | null;
   visibility: string;
   state_mode: string | null;
+  number: number | null;
 }
 
 function toRecord(row: ArtifactRow): ArtifactRecord {
@@ -551,6 +578,7 @@ function toRecord(row: ArtifactRow): ArtifactRecord {
     orgId: row.org_id ?? null,
     visibility: (row.visibility ?? "public") as Visibility,
     stateMode: (row.state_mode ?? null) as StateMode | null,
+    number: row.number ?? null,
   };
 }
 
@@ -674,10 +702,14 @@ export class D1R2Store implements ArtifactStore {
       },
     );
     const insert = this.db.batch([
+      ...NUMBER_UNNUMBERED.map((sql) => this.db.prepare(sql)),
+      this.db
+        .prepare("INSERT INTO doc_numbers (artifact_id) VALUES (?) RETURNING n")
+        .bind(id),
       this.db
         .prepare(
-          `INSERT INTO artifacts (id, token_hash, channel_hash, title, description, favicon, format, encrypted, current_version, created_at, updated_at, owner_id, org_id, visibility)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+          `INSERT INTO artifacts (id, token_hash, channel_hash, title, description, favicon, format, encrypted, current_version, created_at, updated_at, owner_id, org_id, visibility, number)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, (SELECT n FROM doc_numbers WHERE artifact_id = ?))`,
         )
         .bind(
           id,
@@ -693,6 +725,7 @@ export class D1R2Store implements ArtifactStore {
           grant.ownerId,
           grant.orgId,
           grant.visibility,
+          id,
         ),
       this.db
         .prepare(
@@ -714,10 +747,13 @@ export class D1R2Store implements ArtifactStore {
     // The unique channel index makes a failed insert an expected outcome of
     // racing first publishes; sweep the object written above so the discarded
     // id leaves nothing behind in the bucket.
-    await insert.catch(async (error) => {
+    const results = await insert.catch(async (error) => {
       await this.bucket.delete(contentKey(id, 1)).catch(() => {});
       throw error;
     });
+    const number = (
+      results[NUMBER_UNNUMBERED.length].results[0] as { n: number }
+    ).n;
     return {
       id,
       tokenHash,
@@ -734,6 +770,7 @@ export class D1R2Store implements ArtifactStore {
       orgId: grant.orgId,
       visibility: grant.visibility,
       stateMode: null,
+      number,
     };
   }
 
@@ -1029,6 +1066,7 @@ export class D1R2Store implements ArtifactStore {
       this.db.prepare("DELETE FROM comments WHERE artifact_id = ?").bind(id),
       this.db.prepare("DELETE FROM handoffs WHERE artifact_id = ?").bind(id),
       this.db.prepare("DELETE FROM page_state WHERE artifact_id = ?").bind(id),
+      this.db.prepare("DELETE FROM doc_numbers WHERE artifact_id = ?").bind(id),
     ]);
   }
 

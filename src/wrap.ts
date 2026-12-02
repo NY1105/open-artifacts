@@ -232,6 +232,7 @@ img,video,canvas{max-width:100%}
 .oa-header .oa-header-title{display:flex;align-items:center;flex:1;min-width:0;font-size:.8rem;font-weight:600;line-height:1.5;letter-spacing:-.01em;margin:0;color:var(--oa-fg);white-space:nowrap}
 .oa-header .oa-header-title .oa-header-fav{display:grid;place-items:center;flex-shrink:0;width:1.25rem;height:1.25rem;margin-right:.375rem;font-size:1em;line-height:1}
 .oa-header .oa-header-title .oa-header-title-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.oa-header .oa-header-title .oa-header-num{flex-shrink:0;color:var(--oa-muted);font-weight:500;font-variant-numeric:tabular-nums;white-space:pre}
 .oa-header-back{display:inline-flex;align-items:center;gap:.25rem;flex-shrink:0;min-height:28px;padding:.2rem .5rem .2rem .35rem;border-radius:6px;color:var(--oa-muted);font-size:.75rem;line-height:1;text-decoration:none;transition:color .15s,background .15s}
 .oa-header-back svg{display:block;width:14px;height:14px}
 .oa-header-back:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
@@ -570,6 +571,7 @@ function headerHtml(
   liveEnabled = false,
   handoffEnabled = false,
   directoryLink = true,
+  number: number | null = null,
 ): string {
   // A primary brand (BRAND_NAME) always names itself and links its own root,
   // ignoring BRAND_URL; a self-hoster without BRAND_NAME shows the neutral
@@ -619,7 +621,7 @@ function headerHtml(
   const header = `<header class="oa-header">
   <div class="oa-header-title-group">
     ${directoryLink ? `<a class="oa-header-back" href="/a/" title="All pages">${BACK_SVG}<span>Pages</span></a>` : ""}
-    <span class="oa-header-title" title="${escapeHtml(title)}"><span class="oa-header-fav" aria-hidden="true">${escapeHtml(favicon)}</span><span class="oa-header-title-text">${escapeHtml(title)}</span></span>
+    <span class="oa-header-title" title="${escapeHtml(title)}"><span class="oa-header-fav" aria-hidden="true">${escapeHtml(favicon)}</span>${number === null ? "" : `<span class="oa-header-num">#${number} · </span>`}<span class="oa-header-title-text">${escapeHtml(title)}</span></span>
   </div>
   <div class="oa-header-overflow">
     <button id="oa-header-more" class="oa-header-more" type="button" aria-label="More artifact controls" aria-expanded="false" aria-controls="oa-header-panel"${moreHidden}>${MORE_DOTS_SVG}</button>
@@ -1154,6 +1156,8 @@ ${handoffEnabled ? `<script nonce="${nonce}">${FRAME_HANDOFF_PLAY_SCRIPT}</scrip
 
 export interface HostShellOptions {
   title: string;
+  /** Doc number (#N) shown before the title in the navbar. */
+  number?: number | null;
   description: string;
   favicon: string;
   url: string;
@@ -2389,6 +2393,7 @@ export function hostShell(options: HostShellOptions): string {
     liveEnabled = false,
     liveWsUrl = "",
     handoffEnabled = false,
+    number = null,
   } = options;
   const ogDescription = description || title;
   const commentsList = options.comments ?? [];
@@ -2420,7 +2425,7 @@ export function hostShell(options: HostShellOptions): string {
 </head>
 <body>
 <div class="oa-toast-container" id="oa-toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
-${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, artifactId, openCommentsCount(commentsList), canManage, visibility, liveEnabled, handoffEnabled)}
+${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, artifactId, openCommentsCount(commentsList), canManage, visibility, liveEnabled, handoffEnabled, true, number)}
 <div class="oa-loading" id="oa-loading" aria-label="Loading artifact" role="status"><div class="oa-loading-spin"></div></div>
 <iframe id="oa-frame" src="${escapeHtml(frameSrc)}" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" title="${escapeHtml(title)}" fetchpriority="high"></iframe>
 ${drawer}
@@ -4056,6 +4061,8 @@ const UNLOCK_CSS = `
 
 export interface UnlockShellOptions {
   title: string;
+  /** Doc number (#N) shown before the title in the navbar. */
+  number?: number | null;
   description: string;
   favicon: string;
   format: ArtifactFormat;
@@ -4237,6 +4244,7 @@ export function unlockShell(options: UnlockShellOptions): string {
     currentVersion,
     canManage = false,
     visibility = "public",
+    number = null,
   } = options;
   // The decrypted document renders inside a sandboxed iframe. The version
   // picker would have no parent origin to navigate, so the inner template is
@@ -4351,7 +4359,7 @@ input.focus();
 <style>${RESET_CSS}${UNLOCK_CSS}${COMMENTS_CSS}</style>
 </head>
 <body>
-${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, artifactId, openCommentsCount(commentsList), canManage, visibility, false)}
+${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, artifactId, openCommentsCount(commentsList), canManage, visibility, false, false, true, number)}
 <div class="oa-unlock">
   <form class="oa-card" id="oa-form">
     <div class="oa-emoji">${escapeHtml(favicon)}</div>
@@ -4506,6 +4514,7 @@ const DIRECTORY_CSS = `
 @media (hover:hover) and (pointer:fine){.oa-dir-rows a:hover{background:var(--oa-surface)}}
 .oa-dir-rows a:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--oa-accent)}
 .oa-dir-fav{grid-row:span 2;font-size:1rem;line-height:1.35}
+.oa-dir-num{color:var(--oa-muted);font-weight:500;font-variant-numeric:tabular-nums;margin-right:.35rem}
 .oa-dir-title{font-weight:600;font-size:.875rem;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .oa-dir-desc{grid-column:2/4;color:var(--oa-muted);font-size:.8rem;line-height:1.5;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .oa-dir-desc:empty{display:none}
@@ -4523,7 +4532,7 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
   function $(id){return document.getElementById(id)}
   var form=$("oa-key-form"),input=$("oa-key"),button=$("oa-submit"),error=$("oa-error");
   var locked=$("oa-dir-locked"),list=$("oa-dir-list"),rows=$("oa-dir-rows"),count=$("oa-dir-count"),empty=$("oa-dir-empty");
-  var q=$("oa-dir-q"),group=$("oa-dir-group"),lock=$("oa-dir-lock");
+  var q=$("oa-dir-q"),group=$("oa-dir-group"),lock=$("oa-dir-lock"),sort=$("oa-dir-sort");
   var data=[],cut=0;
   // A saved key marks <html> before first paint (head script), so the key box
   // stays hidden while the check runs. settle() ends that wait.
@@ -4548,10 +4557,14 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
     group.hidden=group.options.length<2;
   }
   function render(){
-    var term=q.value.trim().toLowerCase(),g=group.value,l=lock.value,shown=0;
+    var term=q.value.trim().toLowerCase(),g=group.value,l=lock.value,s=sort.value,shown=0;
+    // "#42" finds that page only; any other term also matches the number text.
+    var exact=/^#\\d+$/.test(term)?Number(term.slice(1)):null;
+    var list=data.slice();
+    if(s)list.sort(function(a,b){return s==="asc"?a.number-b.number:b.number-a.number});
     rows.textContent="";
-    data.forEach(function(a){
-      if(term&&(a.title+" "+a.description).toLowerCase().indexOf(term)===-1)return;
+    list.forEach(function(a){
+      if(exact!==null?a.number!==exact:term&&("#"+a.number+" "+a.title+" "+a.description).toLowerCase().indexOf(term)===-1)return;
       if(g==="-"?a.group!==null:(g&&a.group!==g))return;
       if(l==="password"&&!a.protected)return;
       if(l==="open"&&a.protected)return;
@@ -4566,10 +4579,11 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
       if(a.protected)meta.appendChild(span("oa-dir-tag","Password"));
       var time=document.createElement("time");time.dateTime=a.updatedAt;time.textContent=ago(a.updatedAt);time.title=new Date(a.updatedAt).toLocaleString();
       meta.appendChild(time);
-      link.appendChild(fav);link.appendChild(span("oa-dir-title",a.title));link.appendChild(meta);link.appendChild(span("oa-dir-desc",a.description));
+      var title=span("oa-dir-title",a.title);if(a.number)title.prepend(span("oa-dir-num","#"+a.number));
+      link.appendChild(fav);link.appendChild(title);link.appendChild(meta);link.appendChild(span("oa-dir-desc",a.description));
       li.appendChild(link);rows.appendChild(li);
     });
-    count.textContent=shown+" of "+data.length+" pages \\u00b7 newest first"+(cut?" \\u00b7 list cut at "+cut+": older pages are not shown":"");
+    count.textContent=shown+" of "+data.length+" pages \\u00b7 "+(s==="asc"?"lowest number first":s==="desc"?"highest number first":"newest first")+(cut?" \\u00b7 list cut at "+cut+": older pages are not shown":"");
     empty.hidden=shown>0;
   }
   async function load(key){
@@ -4583,7 +4597,7 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
     fillGroups();render();q.focus();
     return "ok";
   }
-  [q,group,lock].forEach(function(el){el.addEventListener("input",render)});
+  [q,group,lock,sort].forEach(function(el){el.addEventListener("input",render)});
   form.addEventListener("submit",async function(event){
     event.preventDefault();
     error.textContent="";
@@ -4652,9 +4666,10 @@ ${headerHtml("📚", "Directory", brand, branded, brandUrl, undefined, undefined
   </div>
   <section id="oa-dir-list" aria-label="Pages" hidden>
     <div class="oa-dir-tools">
-      <input type="search" id="oa-dir-q" placeholder="Search title or description" aria-label="Search title or description">
+      <input type="search" id="oa-dir-q" placeholder="Search #, title or description" aria-label="Search number, title or description">
       <select id="oa-dir-group" aria-label="Group"><option value="">All groups</option></select>
       <select id="oa-dir-lock" aria-label="Password"><option value="">Any page</option><option value="password">With password</option><option value="open">Without password</option></select>
+      <select id="oa-dir-sort" aria-label="Sort"><option value="">Last updated</option><option value="desc">Number, high to low</option><option value="asc">Number, low to high</option></select>
     </div>
     <p class="oa-dir-count" id="oa-dir-count" aria-live="polite"></p>
     <ul class="oa-dir-rows" id="oa-dir-rows"></ul>
@@ -4740,6 +4755,7 @@ async function tryKey(key){
     var text=document.querySelector(".oa-header-title-text");if(text)text.textContent=meta.title;
     var fav=document.querySelector(".oa-header-fav");if(fav)fav.textContent=meta.favicon;
     var holder=document.querySelector(".oa-header-title");if(holder)holder.setAttribute("title",meta.title);
+    if(text&&meta.number){var num=document.createElement("span");num.className="oa-header-num";num.textContent="#"+meta.number+" \u00b7 ";text.before(num)}
   }).catch(function(){});
   return "ok";
 }

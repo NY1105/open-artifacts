@@ -302,6 +302,7 @@ export function createApp(
       }
       const page = unlockShell({
         title: record.title,
+        number: record.number,
         description: record.description,
         favicon: record.favicon,
         format: record.format,
@@ -324,6 +325,7 @@ export function createApp(
 
     const page = hostShell({
       title: record.title,
+      number: record.number,
       description: record.description,
       favicon: record.favicon,
       url,

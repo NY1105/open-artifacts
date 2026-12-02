@@ -6,7 +6,7 @@ const BASE = "http://artifacts.test";
 
 async function dropAllTables(): Promise<void> {
   // Order: dependents first. IF EXISTS so a blank isolate is fine.
-  for (const table of ["comments", "versions", "artifacts"]) {
+  for (const table of ["comments", "versions", "artifacts", "doc_numbers"]) {
     await env.DB.prepare(`DROP TABLE IF EXISTS ${table}`).run();
   }
   await env.DB.prepare("DROP INDEX IF EXISTS idx_artifacts_channel_hash").run();
@@ -167,6 +167,43 @@ describe("in-place schema migration", () => {
       expect(version.format).toBe("html");
       expect(version.encrypted).toBe(false);
     }
+  });
+
+  it("numbers existing pages once, oldest first", async () => {
+    await seedLegacyVersionsDatabase("legacyid0001");
+    // Inserted newest first, so the numbers must follow created_at, not rowid.
+    for (const [id, created] of [
+      ["legacyid0003", "2026-03-01T00:00:00.000Z"],
+      ["legacyid0002", "2026-02-01T00:00:00.000Z"],
+    ]) {
+      await env.DB.prepare(
+        `INSERT INTO artifacts (id, token_hash, title, favicon, format, current_version, created_at, updated_at)
+         VALUES (?, 'hash', 'T', '📜', 'html', 1, ?, ?)`,
+      )
+        .bind(id, created, created)
+        .run();
+    }
+    await env.DB.prepare(
+      "UPDATE artifacts SET created_at = '2026-01-01T00:00:00.000Z' WHERE id = 'legacyid0001'",
+    ).run();
+
+    await ensureSchemaForTests(env.DB);
+    const numbers = async () =>
+      (
+        await env.DB.prepare(
+          "SELECT id, number FROM artifacts ORDER BY number",
+        ).all<{ id: string; number: number }>()
+      ).results;
+    expect(await numbers()).toEqual([
+      { id: "legacyid0001", number: 1 },
+      { id: "legacyid0002", number: 2 },
+      { id: "legacyid0003", number: 3 },
+    ]);
+
+    // A second full run keeps every number.
+    await forgetSchemaVersion();
+    await ensureSchemaForTests(env.DB);
+    expect((await numbers()).map((row) => row.number)).toEqual([1, 2, 3]);
   });
 
   it("adds every SCHEMA/MIGRATIONS comments column to a v1 database", async () => {
