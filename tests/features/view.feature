@@ -43,10 +43,11 @@ Feature: View an artifact
     Then the frame detects the canvas mode before first paint
     And the sheet inset is removed so the plane owns the full frame viewport
 
-  Scenario: Authored sticky headers pin inside the sheet edge
-    Given a published HTML artifact whose own CSS pins a sticky header at the viewport top
+  Scenario: Authored sticky headers pin flush to the frame top edge
+    Given a published HTML artifact whose own CSS pins a sticky bar at top:0 or var(--oa-header-h, 2.5rem)
     When I GET /a/:id/frame
-    Then the frame re-pins the sticky header below the sheet's top inset
+    Then the frame exposes --oa-header-h as 0px because the host already places the frame below .oa-header
+    And the frame does not offset authored sticky headers below the frame top edge
 
   Scenario: The host page itself stays full-bleed behind the frame
     Given a published HTML artifact

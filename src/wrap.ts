@@ -199,6 +199,13 @@ const OA_FONT =
 // tokens, and scroll-margin — everything the artifact document needs to read
 // --oa-* variables. Excludes the 6 KB of .oa-header/.oa-version/.oa-brand
 // styles that only exist in the host shell, never inside the frame.
+// Because the host already positions #oa-frame directly below .oa-header
+// (top: var(--oa-header-h); height: calc(100dvh - var(--oa-header-h))),
+// --oa-header-h inside the frame is 0px (with units so calc() stays valid):
+// authored sticky bars (`top: var(--oa-header-h, 2.5rem)`), secondary sticky
+// stacks (`top: calc(var(--oa-header-h) + var(--artifact-nav-h))`), and
+// full-viewport sections (`calc(100dvh - var(--oa-header-h, 2.5rem))`) all
+// resolve without double-counting the host header height.
 const FRAME_RESET_CSS = `
 *,*::before,*::after{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -208,7 +215,7 @@ img,video,canvas{max-width:100%}
 @media (prefers-color-scheme: dark){:root{--oa-bg:#131316;--oa-fg:#e7e7ea;--oa-muted:#9a9aa2;--oa-border:#2e2e33;--oa-surface:#1c1c21;--oa-accent:#8d82f5;--oa-accent-on:#16151b;--oa-danger:#ff8f85}}
 :root[data-theme="light"]{color-scheme:light;--oa-bg:#ffffff;--oa-fg:#18181b;--oa-muted:#71717a;--oa-border:#e4e4e7;--oa-surface:#f8f8f8;--oa-accent:#6457f0;--oa-accent-on:#ffffff;--oa-danger:#b42318}
 :root[data-theme="dark"]{color-scheme:dark;--oa-bg:#131316;--oa-fg:#e7e7ea;--oa-muted:#9a9aa2;--oa-border:#2e2e33;--oa-surface:#1c1c21;--oa-accent:#8d82f5;--oa-accent-on:#16151b;--oa-danger:#ff8f85}
-:root{--oa-header-h:calc(2.5rem + 1px)}
+:root{--oa-header-h:0px}
 [id]{scroll-margin-top:calc(var(--oa-header-h) + .5rem)}
 `;
 
@@ -3242,40 +3249,31 @@ html.oa-cm-arming,html.oa-cm-arming *{cursor:url("data:image/svg+xml,%3Csvg xmln
 // root paints a token-derived backdrop tone and the body carries the artifact
 // as a rounded, hairline-bordered surface inset from the frame viewport. The
 // window stays the scroll container — the handoff record/play shim drives
-// window.scrollTo — so authored position:sticky bars are re-pinned to the
-// sheet's inner top edge by FRAME_SHELL_SCRIPT instead. Canvas-mode artifacts
-// opt out: the frame detects the transformed .oa-plane before first paint (the
-// same signal the comments bridge uses) and stamps data-shell="flat",
-// restoring the full-bleed plane the canvas runtime owns.
+// window.scrollTo — and authored position:sticky bars stay pinned to the
+// frame's top edge (top: 0 / var(--oa-header-h), which is 0px inside the
+// frame) so scrolled content never leaks into a gap above the sticky bar.
+// Canvas-mode artifacts opt out: the frame detects the transformed .oa-plane
+// before first paint (the same signal the comments bridge uses) and stamps
+// data-shell="flat", restoring the full-bleed plane the canvas runtime owns.
 const FRAME_SHELL_CSS = `
 :root{--oa-shell-gap:.75rem;--oa-shell-radius:8px;--oa-shell-backdrop:color-mix(in oklab,var(--oa-surface),var(--oa-fg) 3%)}
 html{background:var(--oa-shell-backdrop)}
 body{margin:var(--oa-shell-gap);background:var(--oa-bg);border:1px solid var(--oa-border);border-radius:var(--oa-shell-radius);min-height:calc(100dvh - 2*var(--oa-shell-gap) - 2px)}
 html[data-shell="flat"]{background:var(--oa-bg)}
 html[data-shell="flat"] body{margin:0;border:0;border-radius:0;min-height:100dvh}
-@media (max-width:52rem){body{margin:.5rem}html[data-shell="flat"] body{margin:0}}
+@media (max-width:52rem){:root{--oa-shell-gap:.5rem}html[data-shell="flat"] body{margin:0}}
 `;
 
 // Runs before first paint (synchronous, parser-inserted after the content):
-// canvas detection stamps the flat opt-out; otherwise the sticky walk mirrors
-// the host LAYOUT_SCRIPT contract — only authored sticky bars pinned at 0/auto
-// move, an authored top value is respected. React content mounts after this
-// walk, matching the host script's one-shot behavior.
+// canvas detection stamps the flat opt-out so full-bleed canvas planes own the
+// entire frame viewport. Authored sticky bars are intentionally left untouched
+// so `top: 0` and `top: var(--oa-header-h, 2.5rem)` stick flush beneath the
+// host header without leaving a gap where scrolled content peeks through.
 const FRAME_SHELL_SCRIPT = `
 (function(){
   var root=document.documentElement;
   var plane=document.querySelector('.oa-plane');
-  if(plane&&getComputedStyle(plane).transform!=='none'){root.setAttribute('data-shell','flat');return}
-  var stack=[];
-  for(var i=0;i<document.body.children.length;i++)stack.push(document.body.children[i]);
-  while(stack.length){
-    var node=stack.pop();
-    if(node.nodeType!==1)continue;
-    var cs=getComputedStyle(node);
-    if(cs.position==='sticky'&&(cs.top==='0px'||cs.top==='auto'))node.style.top='var(--oa-shell-gap)';
-    var ch=node.children;
-    for(var j=0;j<ch.length;j++)stack.push(ch[j]);
-  }
+  if(plane&&getComputedStyle(plane).transform!=='none'){root.setAttribute('data-shell','flat')}
 })();
 `;
 
