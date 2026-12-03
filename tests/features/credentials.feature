@@ -28,3 +28,16 @@ Feature: Credentials file mode hardening
     And another process writes a token into credentials.json during the PUT
     When I run update for that artifact
     Then the concurrent token is still present after the update
+
+  Scenario: Inspecting CLI configuration never prints secret values
+    Given ~/.config/open-artifacts/config.json holds an apiUrl and createToken
+    And ~/.config/open-artifacts/owner-key holds an owner key
+    When I run "artifact.mjs config"
+    Then stdout reports the resolved apiUrl and that auth and ownerKey are configured
+    And neither stdout nor stderr contains the createToken, owner key, or any stored secret
+
+  Scenario: Tokens and keys are redacted from CLI error and failure paths
+    Given a createToken, API key, write token, or owner key is configured
+    When a CLI request fails with 401, 500, redirect, network error, or invalid arguments whose payload echoes a secret
+    Then the command exits non-zero
+    And neither stdout nor stderr contains the raw token, owner key, derived owner header key, or password
