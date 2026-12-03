@@ -51,3 +51,11 @@ don't leave them set on a hosted instance unless you mean to.
 A `sk_` is a long-lived credential. If one leaks, rotate by logging in again
 from a clean machine and treating the old key as compromised (per-key
 revocation is not yet exposed in the CLI).
+
+## Secret hygiene
+
+Never read, `cat`, inspect, or print `~/.config/open-artifacts/*`,
+`.artifacts/config*.json`, `.artifacts/credentials.json`, or `OPEN_ARTIFACTS_*`
+token/key environment variables. Run `node "$ARTIFACT_CLI" config` to check
+whether an instance URL and credentials are configured without exposing any
+token value, or `node "$ARTIFACT_CLI" whoami` on a hosted instance.

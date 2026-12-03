@@ -128,6 +128,11 @@ Instead of env vars, you can write `.artifacts/config.json` (project) or
 }
 ```
 
+Keep any config file holding `createToken` private (`chmod 600`). Agents must
+never read, `cat`, or print `~/.config/open-artifacts/*`,
+`.artifacts/credentials.json`, or token environment variables — run
+`node "$ARTIFACT_CLI" config` to verify setup safely without displaying secrets.
+
 ## Access keys
 
 Pages with `visibility: "org"` open only with an access key of their group

@@ -21,10 +21,13 @@ project-root working directory. The CLI requires Node.js 22 or newer.
 
 ## Setup (once per project)
 
+**Never read, `cat`, inspect, or print `~/.config/open-artifacts/*`, `.artifacts/config*.json`, `.artifacts/credentials.json`, or `OPEN_ARTIFACTS_*` token/key environment variables** (`OPEN_ARTIFACTS_TOKEN`, `OPEN_ARTIFACTS_API_KEY`, `OPEN_ARTIFACTS_OWNER_KEY`, `OPEN_ARTIFACTS_PASSWORD_*`). Those files and variables hold live credentials. To verify setup safely without exposing any secret, run `node "$ARTIFACT_CLI" config` (prints only the resolved instance URL and boolean configured status — never token or key values), or let `artifact.mjs` resolve them automatically.
+
 The CLI needs an instance URL, resolved in this order: `--api` flag,
 `OPEN_ARTIFACTS_URL`, project `.artifacts/config.json` or
 `.artifacts/config.local.json`, then `~/.config/open-artifacts/config.json`.
-If none is set, ask the user for the instance URL and write the project config.
+If `node "$ARTIFACT_CLI" config` shows `apiUrl: null`, ask the user for the
+instance URL and write the project config.
 For an instance gated by `CREATE_TOKEN`, use `OPEN_ARTIFACTS_TOKEN` or
 `createToken` in config. For an instance that requires an account login, run
 `node "$ARTIFACT_CLI" login`; see [auth.md](references/auth.md) for the
@@ -113,7 +116,7 @@ version number, and one line on what changed. The parent relays that to the
 user and should not independently rerun the publish or carry the design
 reasoning in its own context.
 
-The lightweight bookkeeping commands — `status`, `ack <id>`,
+The lightweight bookkeeping commands — `config`, `status`, `ack <id>`,
 `auto-update <id> on|off`, `list`, `show <id>`, `whoami`, `logout`, and
 `install-hook` — don't author content and can run directly; only the
 content-generation part of `create` and `update` benefits from isolation.
@@ -465,7 +468,9 @@ browser once. Public pages (the default) are unchanged. Keys are managed by the
 instance owner with `node "$ARTIFACT_CLI" keys owner-init|owner-migrate|create|list|revoke`
 (a key opens a group, a list of pages, or all pages; the owner key also opens
 password pages); never run `keys wrap-passwords` unless the owner asks;
-never print, log, or put a key value in a Recipe, URL, or commit. A gated page
+never print, log, or put a key value in a Recipe, URL, or commit, and never
+read, `cat`, or print `~/.config/open-artifacts/owner-key` or
+`OPEN_ARTIFACTS_OWNER_KEY`. A gated page
 cannot also have a password; the CLI refuses that pair. The CLI sends a token
 or key only to the host recorded for it or typed with `--api`: pair
 `OPEN_ARTIFACTS_TOKEN` with `OPEN_ARTIFACTS_URL`, and run a project with an old

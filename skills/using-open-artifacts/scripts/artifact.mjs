@@ -27,7 +27,7 @@ import {
 import { CANVAS_MARKERS, loadCanvasRuntime } from "./lib/compose.mjs";
 import { waitForEventAck } from "./lib/live-ack.mjs";
 import { loadRecipe, resolveWatchFiles } from "./lib/recipe.mjs";
-import { secretsIn } from "./lib/secrets.mjs";
+import { redactSecrets, secretsIn } from "./lib/secrets.mjs";
 import { MAX_CONTENT_BYTES } from "./lib/validate.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -49,8 +49,46 @@ const MANIFEST = filePair("manifest");
 const CONFIG = filePair("config");
 const CREDENTIALS_PATH = join(ARTIFACTS_DIR, "credentials.json");
 
+const KNOWN_SECRETS = new Set();
+
+function rememberSecret(value) {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.length >= 4) KNOWN_SECRETS.add(trimmed);
+  }
+  return value;
+}
+
+function seedKnownSecretsFromProcess() {
+  for (const name of [
+    "OPEN_ARTIFACTS_TOKEN",
+    "OPEN_ARTIFACTS_API_KEY",
+    "OPEN_ARTIFACTS_OWNER_KEY",
+  ]) {
+    rememberSecret(process.env[name]);
+  }
+  for (const [name, value] of Object.entries(process.env)) {
+    if (name.startsWith("OPEN_ARTIFACTS_PASSWORD_")) rememberSecret(value);
+  }
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--token" || arg === "--password") {
+      rememberSecret(argv[i + 1]);
+    } else if (arg.startsWith("--token=")) {
+      rememberSecret(arg.slice("--token=".length));
+    } else if (arg.startsWith("--password=")) {
+      rememberSecret(arg.slice("--password=".length));
+    }
+  }
+}
+
+const redact = (message) => redactSecrets(message, KNOWN_SECRETS);
+const printOut = (message) => console.log(redact(message));
+const printErr = (message) => console.error(redact(message));
+
 function fail(message) {
-  console.error(`error: ${message}`);
+  console.error(`error: ${redact(message)}`);
   process.exit(1);
 }
 
@@ -64,6 +102,12 @@ function readJson(path, fallback) {
   } catch {
     fail(`${path} is not valid JSON; fix or remove it`);
   }
+}
+
+function readConfigFile(path) {
+  const config = readJson(path, {});
+  if (config?.createToken) rememberSecret(config.createToken);
+  return config;
 }
 
 function writeJson(path, value, mode = 0o644) {
@@ -80,7 +124,7 @@ function loadCredentials() {
     if (mode & ~0o600) chmodSync(CREDENTIALS_PATH, 0o600);
   }
   const value = readJson(CREDENTIALS_PATH, {});
-  return {
+  const loaded = {
     ...value,
     apiKey: value.apiKey ?? null,
     tokens: value.tokens ?? {},
@@ -91,6 +135,16 @@ function loadCredentials() {
     // "channel:<name>". See bindSecret().
     hosts: value.hosts ?? {},
   };
+  rememberSecret(loaded.apiKey);
+  for (const map of [
+    loaded.tokens,
+    loaded.channels,
+    loaded.passwords,
+    loaded.namedPasswords,
+  ]) {
+    for (const secret of Object.values(map)) rememberSecret(secret);
+  }
+  return loaded;
 }
 
 function resolveAuthToken(flags) {
@@ -137,7 +191,7 @@ function resolveAuth(flags) {
   }
   // A createToken belongs to the apiUrl written in the same file.
   for (const file of [CONFIG.local, CONFIG.shared, GLOBAL_CONFIG()]) {
-    const config = readJson(file, {});
+    const config = readConfigFile(file);
     if (config.createToken) {
       const host = config.apiUrl ? hostOf(config.apiUrl) : typedHost(flags);
       return {
@@ -167,7 +221,10 @@ const GLOBAL_CONFIG = () =>
 const SECRET_HOSTS = new Map(); // value -> { host, what, onAccepted }
 
 function bindSecret(value, host, what, onAccepted) {
-  if (value) SECRET_HOSTS.set(value, { host, what, onAccepted });
+  if (value) {
+    rememberSecret(value);
+    SECRET_HOSTS.set(value, { host, what, onAccepted });
+  }
   return value;
 }
 
@@ -230,16 +287,30 @@ const hostOf = (url) => {
   try {
     return new URL(url).host;
   } catch {
-    return String(url);
+    return redact(String(url));
   }
 };
 
+function sanitizeApiUrl(raw) {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    if (u.username || u.password) {
+      u.username = "";
+      u.password = "";
+    }
+    return u.toString().replace(/\/+$/, "");
+  } catch {
+    return redact(String(raw));
+  }
+}
+
 function loadConfig(flags) {
   const project = {
-    ...readJson(CONFIG.shared, {}),
-    ...readJson(CONFIG.local, {}),
+    ...readConfigFile(CONFIG.shared),
+    ...readConfigFile(CONFIG.local),
   };
-  const global = readJson(GLOBAL_CONFIG(), {});
+  const global = readConfigFile(GLOBAL_CONFIG());
   const apiUrl =
     flags.api ??
     process.env.OPEN_ARTIFACTS_URL ??
@@ -280,7 +351,7 @@ function checkSecretUrl(url) {
   try {
     u = new URL(url);
   } catch {
-    fail(`not a valid URL: ${url}`);
+    fail("not a valid URL");
   }
   if (u.username || u.password) {
     fail(`refusing a URL with a user name or password in it: ${u.host}`);
@@ -307,10 +378,11 @@ async function secureFetch(url, init) {
 }
 
 function describeFetchError(url, cause) {
-  const message = deepCause(cause);
+  const safeUrl = sanitizeApiUrl(url) ?? redact(url);
+  const message = redact(deepCause(cause));
   return /redirect/i.test(message)
-    ? `${url} answered with a redirect; not following it (a key or token could go to another host). Use the final https URL in --api or your config.`
-    : `cannot reach ${url}: ${message}`;
+    ? `${safeUrl} answered with a redirect; not following it (a key or token could go to another host). Use the final https URL in --api or your config.`
+    : `cannot reach ${safeUrl}: ${message}`;
 }
 
 // Merge shared + local manifest entries. Keyed by id only: a local entry with
@@ -424,8 +496,7 @@ function ensureGitignored() {
     ".gitignore",
     `${current.replace(/\n*$/, "\n")}${missing.join("\n")}\n`,
   );
-  for (const line of missing)
-    console.error(`note: added ${line} to .gitignore`);
+  for (const line of missing) printErr(`note: added ${line} to .gitignore`);
 }
 
 const toBase64 = (bytes) => Buffer.from(bytes).toString("base64");
@@ -525,10 +596,10 @@ async function ownerPasswordFor(password, ownerKeyValue) {
 // a password page also gets the owner's copy of its key.
 function ownerKeyIfAny() {
   const fromEnv = process.env.OPEN_ARTIFACTS_OWNER_KEY?.trim();
-  if (fromEnv) return fromEnv;
-  return existsSync(OWNER_KEY_FILE())
-    ? readFileSync(OWNER_KEY_FILE(), "utf8").trim() || null
-    : null;
+  if (fromEnv) return rememberSecret(fromEnv);
+  if (!existsSync(OWNER_KEY_FILE())) return null;
+  const value = readFileSync(OWNER_KEY_FILE(), "utf8").trim() || null;
+  return rememberSecret(value);
 }
 
 async function encryptContent(plaintext, password) {
@@ -788,7 +859,7 @@ async function commandCreate(recipePath, flags) {
     // create. But a login-gated (SaaS) instance will 401 this request and
     // even a successful channel-publish lands as anonymous (owner_id empty),
     // so the artifact won't appear in the user's dashboard. Warn up front.
-    console.error(
+    printErr(
       "tip: no auth token configured; if this instance requires login, run the CLI's `login --provider google` command first (references/auth.md)",
     );
   }
@@ -888,10 +959,12 @@ async function commandCreate(recipePath, flags) {
   if (json.writeToken || password) {
     const credentials = loadCredentials();
     if (json.writeToken) {
+      rememberSecret(json.writeToken);
       credentials.tokens[json.id] = json.writeToken;
       credentials.hosts[`token:${json.id}`] = hostOf(config.apiUrl);
     }
     if (password) {
+      rememberSecret(password);
       credentials.passwords[json.id] = password;
       credentials.namedPasswords[
         build.loaded.recipe.security.passwordCredential
@@ -905,26 +978,25 @@ async function commandCreate(recipePath, flags) {
     artifact.watch.length > 0 &&
     !hookInstalled(process.env.CLAUDE_PROJECT_DIR)
   ) {
-    console.error(
+    printErr(
       'tip: run the CLI\'s "install-hook" command to flag this artifact stale automatically when its watched files change',
     );
   }
 
-  console.log(json.url);
+  printOut(json.url);
   const verb = status === 200 ? "updated" : "published";
-  console.error(
+  printErr(
     `${verb} artifact ${json.id} (version ${json.version}, ${build.plan.strategy} Recipe build)`,
   );
-  if (channel)
-    console.error(`channel "${channel}" → stable URL across updates`);
+  if (channel) printErr(`channel "${channel}" → stable URL across updates`);
   if (password) {
-    console.error("password protected: share the URL and password separately");
+    printErr("password protected: share the URL and password separately");
   }
   // Live-capable instance + logged-in (sk_) operator: tell the agent to open
   // the live long-connection by default and what the user does on their side.
   // The agent only polls — it never operates the viewer page itself.
   if (json.liveSupported === true && config.authToken?.startsWith("sk_")) {
-    console.error(
+    printErr(
       `live mode: this instance supports live editing. Start the watcher and keep it running: ` +
         `node artifact.mjs live ${json.id} --watch — the user opens ${json.url}, clicks Live, picks ` +
         `elements, types a change for each, and submits. Your watcher prints each generate event; ` +
@@ -1040,8 +1112,8 @@ async function commandUpdate(
   }
   if (artifact.local || password) ensureGitignored();
 
-  console.log(json.url ?? entry.url);
-  console.error(
+  printOut(json.url ?? entry.url);
+  printErr(
     `updated artifact ${id} ${inPlace ? "in place at" : "to"} version ${json.version} (${build.plan.strategy} Recipe build)`,
   );
 }
@@ -1074,7 +1146,7 @@ async function commandDelete(id, flags) {
     delete credentials.hosts[`token:${id}`];
     if (credentials.passwords) delete credentials.passwords[id];
   });
-  console.error(`deleted artifact ${id}`);
+  printErr(`deleted artifact ${id}`);
 }
 
 function staleArtifacts() {
@@ -1129,12 +1201,12 @@ async function commandStatus(flags) {
     if (input?.stop_hook_active) return;
   }
   if (!existsSync(MANIFEST.shared) && !existsSync(MANIFEST.local)) {
-    if (!flags.hook) console.error("no artifact manifest; nothing to check");
+    if (!flags.hook) printErr("no artifact manifest; nothing to check");
     return;
   }
   const stale = staleArtifacts();
   if (stale.length === 0) {
-    if (!flags.hook) console.error("all artifacts are up to date");
+    if (!flags.hook) printErr("all artifacts are up to date");
     return;
   }
 
@@ -1155,7 +1227,7 @@ async function commandStatus(flags) {
         `If these changes affect the artifact's content, update its Recipe fragments and run: node "${scriptPath}" update ${entry.id}`
       );
     });
-    console.log(
+    printOut(
       JSON.stringify({
         hookSpecificOutput: {
           hookEventName: "Stop",
@@ -1168,12 +1240,12 @@ async function commandStatus(flags) {
 
   for (const { entry, changed } of stale) {
     const metadata = recipeMetadataForEntry(entry);
-    console.log(
+    printOut(
       `stale: ${entry.id} ${metadata.title ?? entry.title ?? ""} (${entry.url})`,
     );
-    if (metadata.scope) console.log(`  scope: ${metadata.scope}`);
-    console.log(`  auto-update: ${entry.autoUpdate === true ? "on" : "off"}`);
-    console.log(`  changed: ${changed.join(", ")}`);
+    if (metadata.scope) printOut(`  scope: ${metadata.scope}`);
+    printOut(`  auto-update: ${entry.autoUpdate === true ? "on" : "off"}`);
+    printOut(`  changed: ${changed.join(", ")}`);
   }
   process.exitCode = 1;
 }
@@ -1192,7 +1264,7 @@ function commandAck(id) {
   entry.snapshot = snapshotWatch(watch);
   entry.reviewedAt = new Date().toISOString();
   saveManifest(manifest, local);
-  console.error(
+  printErr(
     `acknowledged ${id}: snapshot baseline advanced without republishing`,
   );
 }
@@ -1238,7 +1310,7 @@ function commandAutoUpdate(id, mode) {
     updateRecipeAutoUpdate(entry, false);
     entry.autoUpdate = false;
     saveManifest(manifest, local);
-    console.error(`auto-update disabled for ${id}`);
+    printErr(`auto-update disabled for ${id}`);
     return;
   }
 
@@ -1256,8 +1328,8 @@ function commandAutoUpdate(id, mode) {
 
   const projectDir = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
   const { installed, settingsPath } = installStopHook(projectDir);
-  console.error(`auto-update enabled for ${id}`);
-  console.error(
+  printErr(`auto-update enabled for ${id}`);
+  printErr(
     installed
       ? `installed Stop hook in ${settingsPath}`
       : "stop hook already installed",
@@ -1267,12 +1339,12 @@ function commandAutoUpdate(id, mode) {
 function commandList() {
   const manifest = loadManifest();
   if (manifest.artifacts.length === 0) {
-    console.error("no artifacts in manifest");
+    printErr("no artifacts in manifest");
     return;
   }
   for (const entry of manifest.artifacts) {
     const metadata = recipeMetadataForEntry(entry);
-    console.log(
+    printOut(
       `${entry.id}  v${entry.version}  ${metadata.encrypted ? "[protected] " : ""}${entry.autoUpdate === true ? "[auto-update] " : ""}${metadata.title ?? entry.title ?? ""}  ${entry.url}`,
     );
   }
@@ -1371,7 +1443,7 @@ function commandInstallHook() {
   // sessions) and fall back to cwd for human-invoked runs.
   const projectDir = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
   const { installed, settingsPath } = installStopHook(projectDir);
-  console.error(
+  printErr(
     installed
       ? `installed Stop hook in ${settingsPath}`
       : "stop hook already installed",
@@ -1383,7 +1455,7 @@ function commandValidate(recipePath) {
     resolve(PROJECT_ROOT, requireRecipePath(recipePath)),
     { projectRoot: PROJECT_ROOT },
   );
-  console.log(JSON.stringify(recipeBuildSummary(result), null, 2));
+  printOut(JSON.stringify(recipeBuildSummary(result), null, 2));
 }
 
 function commandBuild(recipePath, flags) {
@@ -1404,8 +1476,8 @@ function commandBuild(recipePath, flags) {
   ) {
     ensureGitignored();
   }
-  console.log(output);
-  console.error(
+  printOut(output);
+  printErr(
     `built ${Buffer.byteLength(result.content)} bytes (${result.plan.strategy})`,
   );
 }
@@ -1427,7 +1499,7 @@ async function commandSmoke(recipePath) {
     );
   }
   const qualitySmoke = await runArtifactQualitySmoke(result.publishContent);
-  console.log(
+  printOut(
     JSON.stringify({ ...recipeBuildSummary(result), qualitySmoke }, null, 2),
   );
 }
@@ -1543,8 +1615,8 @@ async function commandMigrate(id, flags) {
   const merged = loadManifest();
   const entry = findEntry(merged, id);
   if (entry.recipe && !flags.force) {
-    console.log(entry.recipe);
-    console.error("artifact already uses a Recipe");
+    printOut(entry.recipe);
+    printErr("artifact already uses a Recipe");
     return entry.recipe;
   }
   // Read only to authorize the request; the write-back re-reads
@@ -1702,8 +1774,8 @@ async function commandMigrate(id, flags) {
     });
   }
   if (local) ensureGitignored();
-  console.log(build.loaded.projectPath);
-  console.error(
+  printOut(build.loaded.projectPath);
+  printErr(
     "migrated legacy source to Recipe; run update to publish the deterministic build",
   );
   return build.loaded.projectPath;
@@ -1723,7 +1795,7 @@ export function buildCliLoginUrl(apiUrl, provider, redirectUri) {
 
 async function openBrowser(url) {
   if (process.env.OPEN_ARTIFACTS_NO_BROWSER === "1") {
-    console.error(`open: ${url}`);
+    printErr(`open: ${url}`);
     return;
   }
   const platform = process.platform;
@@ -1790,10 +1862,10 @@ async function commandLogin(flags) {
   const redirectUri = `http://127.0.0.1:${callback.port}/callback`;
   const loginUrl = buildCliLoginUrl(config.apiUrl, provider, redirectUri);
 
-  console.error(
+  printErr(
     "login requires a SaaS instance with OAuth and /api/keys/exchange enabled",
   );
-  console.error(`opening ${loginUrl}`);
+  printErr(`opening ${loginUrl}`);
   await openBrowser(loginUrl);
 
   const loginTimeoutMs = Number(process.env.OPEN_ARTIFACTS_LOGIN_TIMEOUT_MS);
@@ -1833,11 +1905,12 @@ async function commandLogin(flags) {
   if (!apiKey || typeof apiKey !== "string") {
     fail("login failed: exchange response did not include an apiKey");
   }
+  rememberSecret(apiKey);
   mutateCredentials((credentials) => {
     credentials.apiKey = apiKey;
     credentials.hosts.apiKey = hostOf(config.apiUrl);
   });
-  console.error("logged in; API key stored in credentials.json");
+  printErr("logged in; API key stored in credentials.json");
 }
 
 function commandLogout() {
@@ -1845,7 +1918,85 @@ function commandLogout() {
     delete credentials.apiKey;
     delete credentials.hosts.apiKey;
   });
-  console.error("logged out; removed stored API key");
+  printErr("logged out; removed stored API key");
+}
+
+function commandConfig(flags) {
+  const sharedProject = readConfigFile(CONFIG.shared);
+  const localProject = readConfigFile(CONFIG.local);
+  const globalConfig = readConfigFile(GLOBAL_CONFIG());
+  const credentials = loadCredentials();
+
+  let apiUrlRaw = null;
+  let apiUrlSource = null;
+  if (flags.api) {
+    apiUrlRaw = flags.api;
+    apiUrlSource = "--api";
+  } else if (process.env.OPEN_ARTIFACTS_URL) {
+    apiUrlRaw = process.env.OPEN_ARTIFACTS_URL;
+    apiUrlSource = "OPEN_ARTIFACTS_URL";
+  } else if (localProject.apiUrl) {
+    apiUrlRaw = localProject.apiUrl;
+    apiUrlSource = CONFIG.local;
+  } else if (sharedProject.apiUrl) {
+    apiUrlRaw = sharedProject.apiUrl;
+    apiUrlSource = CONFIG.shared;
+  } else if (globalConfig.apiUrl) {
+    apiUrlRaw = globalConfig.apiUrl;
+    apiUrlSource = "~/.config/open-artifacts/config.json";
+  }
+
+  let authSource = null;
+  if (flags.token) authSource = "--token";
+  else if (process.env.OPEN_ARTIFACTS_API_KEY)
+    authSource = "OPEN_ARTIFACTS_API_KEY";
+  else if (credentials.apiKey) authSource = `${CREDENTIALS_PATH} (apiKey)`;
+  else if (process.env.OPEN_ARTIFACTS_TOKEN)
+    authSource = "OPEN_ARTIFACTS_TOKEN";
+  else if (localProject.createToken)
+    authSource = `${CONFIG.local} (createToken)`;
+  else if (sharedProject.createToken)
+    authSource = `${CONFIG.shared} (createToken)`;
+  else if (globalConfig.createToken)
+    authSource = "~/.config/open-artifacts/config.json (createToken)";
+
+  let ownerKeySource = null;
+  if (process.env.OPEN_ARTIFACTS_OWNER_KEY?.trim()) {
+    rememberSecret(process.env.OPEN_ARTIFACTS_OWNER_KEY.trim());
+    ownerKeySource = "OPEN_ARTIFACTS_OWNER_KEY";
+  } else if (existsSync(OWNER_KEY_FILE())) {
+    const value = readFileSync(OWNER_KEY_FILE(), "utf8").trim();
+    if (value) {
+      rememberSecret(value);
+      ownerKeySource = "~/.config/open-artifacts/owner-key";
+    }
+  }
+  const ownerHost = existsSync(OWNER_KEY_HOST_FILE())
+    ? sanitizeApiUrl(readFileSync(OWNER_KEY_HOST_FILE(), "utf8").trim())
+    : null;
+
+  const summary = {
+    apiUrl: sanitizeApiUrl(apiUrlRaw),
+    apiUrlSource,
+    auth: {
+      configured: authSource !== null,
+      source: authSource,
+    },
+    ownerKey: {
+      configured: ownerKeySource !== null,
+      source: ownerKeySource,
+      host: ownerHost,
+    },
+  };
+  if (
+    flags.api === undefined &&
+    process.env.OPEN_ARTIFACTS_URL !== undefined &&
+    globalConfig.apiUrl !== undefined &&
+    hostOf(process.env.OPEN_ARTIFACTS_URL) !== hostOf(globalConfig.apiUrl)
+  ) {
+    summary.warning = `OPEN_ARTIFACTS_URL names ${hostOf(process.env.OPEN_ARTIFACTS_URL)}, but ~/.config/open-artifacts/config.json names ${hostOf(globalConfig.apiUrl)}; pass --api <url> to override`;
+  }
+  printOut(JSON.stringify(summary, null, 2));
 }
 
 async function commandWhoami(flags) {
@@ -1871,7 +2022,7 @@ async function commandWhoami(flags) {
     fail(`whoami failed (${status}): ${json.error ?? "unknown error"}`);
   }
   const login = json.login ?? json.email ?? json.id ?? "unknown";
-  console.log(login);
+  printOut(login);
 }
 
 // Live editing (SaaS instance with LIVE_DO bound).
@@ -1935,7 +2086,7 @@ async function commandLive(rest, flags) {
     if (httpStatus !== 200) {
       fail(`live reply failed (${httpStatus}): ${json.error ?? "unknown"}`);
     }
-    console.log(JSON.stringify({ ok: true }));
+    printOut(JSON.stringify({ ok: true }));
     return;
   }
 
@@ -1996,7 +2147,7 @@ async function commandLive(rest, flags) {
       // parsing the message, and name the cause so an operator chasing a
       // silent 404 loop can fix it.
       const err = new Error(
-        `live poll failed (${httpStatus}): ${json.error ?? "unknown"}`,
+        redact(`live poll failed (${httpStatus}): ${json.error ?? "unknown"}`),
       );
       if (httpStatus === 401 || httpStatus === 403 || httpStatus === 404) {
         err.status = httpStatus;
@@ -2015,7 +2166,7 @@ async function commandLive(rest, flags) {
     );
     if (httpStatus !== 200) {
       throw new Error(
-        `live reply failed (${httpStatus}): ${json.error ?? "unknown"}`,
+        redact(`live reply failed (${httpStatus}): ${json.error ?? "unknown"}`),
       );
     }
     return json;
@@ -2037,7 +2188,9 @@ async function commandLive(rest, flags) {
     );
     if (httpStatus !== 200) {
       throw new Error(
-        `live status failed (${httpStatus}): ${json.error ?? "unknown"}`,
+        redact(
+          `live status failed (${httpStatus}): ${json.error ?? "unknown"}`,
+        ),
       );
     }
     return json;
@@ -2049,7 +2202,7 @@ async function commandLive(rest, flags) {
     try {
       await fetchJson("POST", `${base}/consume-exit`);
     } catch (e) {
-      console.error(`[live watch] consume-exit failed: ${e.message}`);
+      printErr(`[live watch] consume-exit failed: ${e.message}`);
     }
   };
   const parseMs = (raw, def, min = 0) => {
@@ -2085,13 +2238,13 @@ async function commandLive(rest, flags) {
           : `ack timeout waiting for event ${waitAckId}`,
       );
     }
-    console.log(JSON.stringify({ ok: true, id: waitAckId }));
+    printOut(JSON.stringify({ ok: true, id: waitAckId }));
     return;
   }
 
   if (!flags.watch) {
     // One-shot: print one event and exit.
-    console.log(JSON.stringify(stripForAgent(await pollOnce())));
+    printOut(JSON.stringify(stripForAgent(await pollOnce())));
     return;
   }
 
@@ -2100,7 +2253,7 @@ async function commandLive(rest, flags) {
   // event JSON for the agent to act on, then keep polling for the next event
   // (a second `live` poll returns `done` after the agent republishes, or
   // `exit` when the browser closes the session). Exits on `exit` or Ctrl-C.
-  console.error("[live watch] online; waiting for events (Ctrl-C to stop)");
+  printErr("[live watch] online; waiting for events (Ctrl-C to stop)");
   // Presence heartbeat: POST /live/heartbeat on a fixed interval so the
   // viewer's Live toggle shows this watcher as connected (agentActive in
   // /live/status). Fire-and-forget — a transient failure must not kill the
@@ -2138,13 +2291,11 @@ async function commandLive(rest, flags) {
       if (auth) {
         if (!authWarned) {
           authWarned = true;
-          console.error(`[live watch] ${e.message}`);
+          printErr(`[live watch] ${e.message}`);
         }
-        console.error(
-          "[live watch] poll rejected (401/403/404); retrying in 2s",
-        );
+        printErr("[live watch] poll rejected (401/403/404); retrying in 2s");
       } else {
-        console.error(`[live watch] ${e.message}; retrying in 2s`);
+        printErr(`[live watch] ${e.message}; retrying in 2s`);
       }
       await new Promise((r) => setTimeout(r, 2000));
       continue;
@@ -2155,18 +2306,18 @@ async function commandLive(rest, flags) {
     // the timeout JSON — that is its contract.
     if (evt.type === "timeout") continue;
     delivered.add(evt.id);
-    console.log(JSON.stringify(stripForAgent(evt)));
+    printOut(JSON.stringify(stripForAgent(evt)));
     if (evt.type === "exit") {
       clearInterval(heartbeatTimer);
       await consumeExit();
-      console.error("[live watch] session ended");
+      printErr("[live watch] session ended");
       break;
     }
     if (evt.type === "generate" || evt.type === "edit") {
       try {
         await reply(evt.id, "ack");
       } catch (e) {
-        console.error(`[live watch] ack failed: ${e.message}`);
+        printErr(`[live watch] ack failed: ${e.message}`);
       }
       // Wait for the agent's `done` to clear the event before polling the
       // next, so the loop paces one event at a time and avoids re-delivering
@@ -2185,16 +2336,14 @@ async function commandLive(rest, flags) {
         if (result === "exit") {
           clearInterval(heartbeatTimer);
           await consumeExit();
-          console.error("[live watch] session ended during edit");
+          printErr("[live watch] session ended during edit");
           break;
         }
         if (result === "new") {
           continue;
         }
         if (result === "timeout") {
-          console.error(
-            `[live watch] ack timeout on event ${evt.id}; continuing`,
-          );
+          printErr(`[live watch] ack timeout on event ${evt.id}; continuing`);
         }
       }
     }
@@ -2226,7 +2375,8 @@ const TERMINATING_SIGNALS = [
   "SIGXCPU",
 ];
 
-const newAccessKey = () => `oak_${randomBytes(32).toString("base64url")}`;
+const newAccessKey = () =>
+  rememberSecret(`oak_${randomBytes(32).toString("base64url")}`);
 
 function writeSecretFile(path, value) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -2237,9 +2387,9 @@ function writeSecretFile(path, value) {
 
 function ownerKey() {
   const fromEnv = process.env.OPEN_ARTIFACTS_OWNER_KEY?.trim();
-  if (fromEnv) return fromEnv;
+  if (fromEnv) return rememberSecret(fromEnv);
   if (existsSync(OWNER_KEY_FILE())) {
-    return readFileSync(OWNER_KEY_FILE(), "utf8").trim();
+    return rememberSecret(readFileSync(OWNER_KEY_FILE(), "utf8").trim());
   }
   fail(
     `no owner key: set OPEN_ARTIFACTS_OWNER_KEY or run "keys owner-init" (file ${OWNER_KEY_FILE()})`,
@@ -2250,6 +2400,7 @@ function ownerKey() {
 // The raw owner key itself is only sent while the server still knows it by
 // the OWNER_KEY_SHA256 secret, i.e. when the header key gets a 401.
 async function ownerHeaderKey(raw) {
+  rememberSecret(raw);
   const te = new TextEncoder();
   const ikm = await webcrypto.subtle.importKey(
     "raw",
@@ -2268,7 +2419,7 @@ async function ownerHeaderKey(raw) {
     ikm,
     256,
   );
-  return `oah_${Buffer.from(bits).toString("base64url")}`;
+  return rememberSecret(`oah_${Buffer.from(bits).toString("base64url")}`);
 }
 
 async function keyRequest(method, url, body, key) {
@@ -2348,7 +2499,7 @@ async function commandState(sub, rest, flags) {
   }
   const out =
     sub === "list" ? res.json.docs : sub === "delete" ? res.json : res.json.doc;
-  console.log(JSON.stringify(out, null, 2));
+  printOut(JSON.stringify(out, null, 2));
 }
 
 async function commandKeys(sub, rest, flags) {
@@ -2357,11 +2508,9 @@ async function commandKeys(sub, rest, flags) {
     if (existsSync(path)) fail(`${path} already exists; not overwriting it`);
     const key = newAccessKey();
     writeSecretFile(path, key);
-    console.log(
-      `owner key written to ${path} (mode 600); it is not shown here.`,
-    );
-    console.log(`SHA-256: ${sha256(key)}`);
-    console.log(
+    printOut(`owner key written to ${path} (mode 600); it is not shown here.`);
+    printOut(`SHA-256: ${sha256(key)}`);
+    printOut(
       "next: run `npx wrangler secret put OWNER_KEY_SHA256` in the engine repo and paste the SHA-256 above.",
     );
     return;
@@ -2490,12 +2639,12 @@ async function commandKeys(sub, rest, flags) {
       );
     }
     registered = true;
-    console.log(
+    printOut(
       out
         ? `key ${json.id} (${scopeText}) written to ${out} (mode 600).`
         : `key ${json.id} (${scopeText}) copied to the clipboard.`,
     );
-    console.log(
+    printOut(
       "Give it to its holder privately; they paste it once on any key-gated page.",
     );
     return;
@@ -2510,7 +2659,7 @@ async function commandKeys(sub, rest, flags) {
     if (status !== 200)
       fail(`keys list failed (${status}): ${json.error ?? "unknown error"}`);
     for (const k of json.keys ?? []) {
-      console.log(
+      printOut(
         [
           k.id,
           k.label,
@@ -2540,9 +2689,7 @@ async function commandKeys(sub, rest, flags) {
     const owner = await ownerKeyBound();
     const header = await ownerHeaderKey(ownerKey());
     if (owner === header) {
-      console.log(
-        "already done: the server knows this owner key's header key.",
-      );
+      printOut("already done: the server knows this owner key's header key.");
       return;
     }
     const { status, json } = await keyRequest(
@@ -2555,7 +2702,7 @@ async function commandKeys(sub, rest, flags) {
       fail(
         `keys owner-migrate failed (${status}): ${json.error ?? "unknown error"}`,
       );
-    console.log(
+    printOut(
       `owner record ${json.id} written; the same owner key keeps working, and the OWNER_KEY_SHA256 secret is no longer accepted.`,
     );
     return;
@@ -2574,9 +2721,7 @@ async function commandKeys(sub, rest, flags) {
     );
     if (status !== 200)
       fail(`keys revoke failed (${status}): ${json.error ?? "unknown error"}`);
-    console.log(
-      `key ${rest[0]} revoked; it stops working on the next request.`,
-    );
+    printOut(`key ${rest[0]} revoked; it stops working on the next request.`);
     return;
   }
   fail(
@@ -2606,6 +2751,7 @@ async function wrapPasswords(keysUrl, ownerKeyBound, flags) {
     const value = readJson(resolve(file), {});
     for (const [id, password] of Object.entries(value.passwords ?? {})) {
       if (typeof password === "string" && password !== "") {
+        rememberSecret(password);
         if (!passwords.has(id)) passwords.set(id, new Set());
         passwords.get(id).add(password);
       }
@@ -2665,7 +2811,7 @@ async function wrapPasswords(keysUrl, ownerKeyBound, flags) {
     }
     if (!flags.apply) {
       counts.ready++;
-      console.log(`${id}\tready`);
+      printOut(`${id}\tready`);
       continue;
     }
     // The password copy is always (re)written: the server cannot tell whether
@@ -2679,17 +2825,17 @@ async function wrapPasswords(keysUrl, ownerKeyBound, flags) {
     const patched = await keyRequest("PATCH", page, body, owner);
     if (patched.status === 200) {
       counts.wrapped++;
-      console.log(`${id}\twrapped (v${version})`);
+      printOut(`${id}\twrapped (v${version})`);
     } else {
       counts.notFound++;
       lists.notFound.push(id);
     }
   }
   for (const id of lists.notFound)
-    console.log(`${id}\tskipped: not found or not a password page`);
+    printOut(`${id}\tskipped: not found or not a password page`);
   for (const id of lists.wrongPassword)
-    console.log(`${id}\tskipped: the saved password does not open it`);
-  console.log(
+    printOut(`${id}\tskipped: the saved password does not open it`);
+  printOut(
     `pages: ${passwords.size}; ${flags.apply ? `wrapped ${counts.wrapped}` : `ready ${counts.ready} (dry run; add --apply to write)`}; not found ${counts.notFound}; wrong password ${counts.wrongPassword}`,
   );
 }
@@ -2722,6 +2868,8 @@ commands:
                        OAuth login via loopback callback; stores sk_ in
                        credentials.json (requires a SaaS instance)
   logout               remove the stored API key from credentials.json
+  config               show resolved instance URL and whether auth/owner keys
+                       are configured (never prints tokens or keys)
   whoami               print the authenticated SaaS user for the current API key
   keys owner-init      make the owner access key (0600 file) and print its SHA-256
   keys owner-migrate   write an owner record for this machine's owner key; the
@@ -2784,6 +2932,7 @@ OPEN_ARTIFACTS_TOKEN > config createToken
 `;
 
 async function main() {
+  seedKnownSecretsFromProcess();
   const { values: flags, positionals } = parseArgs({
     args: process.argv.slice(2),
     allowPositionals: true,
@@ -2826,7 +2975,7 @@ async function main() {
 
   const [command, ...rest] = positionals;
   if (flags.help || !command) {
-    console.log(HELP);
+    printOut(HELP);
     return;
   }
 
@@ -2887,6 +3036,9 @@ async function main() {
     case "logout":
       commandLogout();
       break;
+    case "config":
+      commandConfig(flags);
+      break;
     case "whoami":
       await commandWhoami(flags);
       break;
@@ -2904,4 +3056,6 @@ async function main() {
   }
 }
 
-main().catch((error) => fail(error.message));
+main().catch((error) =>
+  fail(error instanceof Error ? error.message : String(error)),
+);
