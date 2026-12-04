@@ -396,10 +396,7 @@ describe("live routes with LIVE_DO bound", () => {
     // stamp the last generate's sessionId, and the watcher's exclude set
     // would hide the exit row forever (the watcher would never exit).
     expect(html).toContain("{type:'exit', id:genId()");
-    // The comments chrome bridges posted comments onto the live channel: the
-    // live script exposes the push hook, and the comments submit calls it.
     expect(html).toContain("__oaLivePush");
-    expect(html).toContain('__oaLivePush({type:"comment"');
   });
 
   it("keeps the offline startup prompt and copy button inside the Live dock", async () => {

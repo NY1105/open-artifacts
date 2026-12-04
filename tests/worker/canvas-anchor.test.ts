@@ -26,8 +26,8 @@ describe("screenToWorld", () => {
   });
 });
 
-describe("frame document carries the canvas pin runtime", () => {
-  it("includes the counter-scaled pin CSS and the anchor render hook", async () => {
+describe("frame document omits legacy canvas comment pins", () => {
+  it("omits legacy .oa-cm-pin runtime while keeping the new annotations layer", async () => {
     const created = await exports.default.fetch(
       new Request("http://artifacts.test/api/artifacts", {
         method: "POST",
@@ -43,12 +43,8 @@ describe("frame document carries the canvas pin runtime", () => {
     const html = await (
       await exports.default.fetch(`http://artifacts.test/a/${id}/frame`)
     ).text();
-    expect(html).toContain(".oa-cm-pin");
-    expect(html).toContain("scale(calc(1/var(--k,1))) translate(-50%,-50%)");
-    expect(html).toContain("__oaRenderMarkers");
-    // Pan origin is the untransformed parent — not the plane's own rect
-    // (which already includes translate and would double-subtract tx/ty).
-    expect(html).toContain("plane.parentElement||plane");
-    expect(html).toContain("origin.getBoundingClientRect()");
+    expect(html).not.toContain(".oa-cm-pin");
+    expect(html).not.toContain("__oaRenderMarkers");
+    expect(html).toContain("oa-ann-layer");
   });
 });

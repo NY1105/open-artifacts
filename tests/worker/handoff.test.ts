@@ -205,8 +205,8 @@ describe("handoff chrome with OPEN_ARTIFACTS_HANDOFF=1", () => {
 
     expect(headerStart).toBeGreaterThan(-1);
     expect(panelStart).toBeGreaterThan(-1);
-    expect(handoff).toBeLessThan(comments);
-    expect(comments).toBeLessThan(theme);
+    expect(comments).toBe(-1);
+    expect(handoff).toBeLessThan(theme);
     expect(theme).toBeLessThan(brand);
   });
 

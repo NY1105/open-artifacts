@@ -243,47 +243,31 @@ describe("comments survive artifact deletion", () => {
   });
 });
 
-describe("comments are inlined into the viewer page", () => {
-  it("stamps the persisted thread into /a/:id at serve time", async () => {
+describe("legacy comments UI is absent from the viewer page", () => {
+  it("does not render legacy comments drawer or toggle on /a/:id", async () => {
     const created = await createArtifact();
     await postComment(created.id, { body: "inlined hello", author: "Sam" });
     const res = await exports.default.fetch(`${BASE}/a/${created.id}`);
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain("inlined hello");
-    expect(html).toContain("Sam");
-    // The drawer and a count badge are present.
-    expect(html).toContain('id="oa-cm-drawer"');
-    expect(html).toContain("oa-cm-toggle");
-    // The host page carries the drawer, so its CSP is the host CSP
-    // (connect-src 'self' — the drawer is the only party that talks to the
-    // API); the artifact frame stays air-gapped at connect-src 'none'.
+    expect(html).not.toContain("inlined hello");
+    expect(html).not.toContain('id="oa-cm-drawer"');
+    expect(html).not.toContain("oa-cm-toggle");
     expect(res.headers.get("content-security-policy") ?? "").toContain(
       "connect-src 'self'",
     );
   });
 
-  it("renders an empty thread without breaking the page", async () => {
-    const created = await createArtifact();
-    const html = await (
-      await exports.default.fetch(`${BASE}/a/${created.id}`)
-    ).text();
-    expect(html).toContain("No comments yet");
-  });
-
-  it("inlines the thread into the encrypted unlock shell chrome", async () => {
+  it("does not render legacy comments drawer on the encrypted unlock shell", async () => {
     const envelope = await encrypt("<h1>Top Secret</h1>", "hunter2");
     const created = await createEncrypted(envelope);
     await postComment(created.id, { body: "secret comment", author: "Sam" });
     const res = await exports.default.fetch(`${BASE}/a/${created.id}`);
     expect(res.status).toBe(200);
     const html = await res.text();
-    // The surrounding chrome carries the drawer even before unlock — the body
-    // (ciphertext) stays hidden until the password is entered.
-    expect(html).toContain("secret comment");
-    expect(html).toContain('id="oa-cm-drawer"');
-    expect(html).toContain("oa-cm-toggle");
-    // The ciphertext is never leaked into the comment thread.
+    expect(html).not.toContain("secret comment");
+    expect(html).not.toContain('id="oa-cm-drawer"');
+    expect(html).not.toContain("oa-cm-toggle");
     expect(html).toContain(envelope.content);
   });
 });
@@ -407,12 +391,6 @@ describe("anchored comments", () => {
       comments: { id: string; done: boolean }[];
     };
     expect(list.comments.find((c) => c.id === posted.id)?.done).toBe(true);
-
-    const html = await (
-      await exports.default.fetch(`${BASE}/a/${created.id}`)
-    ).text();
-    expect(html).toContain('aria-pressed="true"');
-    expect(html).toContain("Mark not done");
 
     const unmark = await patchDone(
       created.id,

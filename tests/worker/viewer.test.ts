@@ -393,7 +393,7 @@ describe("GET /a/:id (plain HTML) — host page", () => {
     expect(rule).toContain("margin:0");
   });
 
-  it("orders handoff, comments, theme, and brand in the header trail", async () => {
+  it("orders handoff, theme, and brand in the header trail without legacy comments toggle", async () => {
     const created = await create({ content: "<p>header order</p>" });
     const html = await (
       await exports.default.fetch(`${BASE}/a/${created.id}`)
@@ -406,10 +406,9 @@ describe("GET /a/:id (plain HTML) — host page", () => {
 
     expect(panel).toBeGreaterThan(-1);
     expect(handoff).toBe(-1);
-    expect(comments).toBeGreaterThan(panel);
-    expect(comments).toBeLessThan(theme);
+    expect(comments).toBe(-1);
+    expect(theme).toBeGreaterThan(panel);
     expect(brand === -1 || theme < brand).toBe(true);
-    expect(html).toContain("toggle.parentNode.insertBefore(arm,toggle)");
   });
 
   it("keeps the title and primary actions usable when secondary controls collapse", async () => {
