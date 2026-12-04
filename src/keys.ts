@@ -23,9 +23,10 @@ import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { AppContext } from "./api";
-import { artifactUrl, storeFrom } from "./api";
+import { artifactUrl, parseVersionParam, storeFrom } from "./api";
 import type { Authorizer } from "./authorizer";
 import { GROUP_PATTERN, validateVisibility } from "./authorizer";
+import { unsealContentKey } from "./key-wrap";
 import { SCRATCHPAD_ID } from "./sketchpad";
 import type { AccessKeyMeta, KeyScope } from "./store";
 import { sha256Hex, timingSafeEqual } from "./tokens";
@@ -135,7 +136,7 @@ export function canViewWithKey(
     return record.visibility !== "private" && scope.pages.includes(record.id);
   }
   return (
-    record.visibility === "org" &&
+    record.visibility !== "private" &&
     record.orgId !== null &&
     scope.groups.includes(record.orgId)
   );
@@ -257,7 +258,84 @@ keysApi.get("/artifacts", async (c) => {
         ? { ownerPassword: record.ownerPassword }
         : {}),
     }));
-  return c.json({ artifacts, cut, cap: DIRECTORY_CAP });
+  return c.json({ artifacts, cut, cap: DIRECTORY_CAP, role: grant.kind });
+});
+
+// GET /api/artifacts/:id/key: unseal the page's AES-256 content key for an
+// authorized owner or scoped teammate key (group / page / all). Never caches,
+// never leaks private pages, and immediately rejects revoked or out-of-scope keys.
+keysApi.get("/artifacts/:id/key", async (c) => {
+  const noStore = { "cache-control": "private, no-store" };
+  const grant = await keyGrant(c);
+  if (grant.kind === "limited") {
+    return c.json(
+      { error: "too many wrong keys; wait a minute" },
+      429,
+      noStore,
+    );
+  }
+  if (grant.kind !== "owner" && grant.kind !== "viewer") {
+    return c.json({ error: "a valid key is required" }, 401, noStore);
+  }
+  const store = storeFrom(c);
+  const record = await store.get(c.req.param("id"));
+  if (record === null) {
+    return c.json({ error: "artifact not found" }, 404, noStore);
+  }
+  if (grant.kind === "viewer" && !canViewWithKey(grant, record)) {
+    if (record.visibility === "private") {
+      return c.json({ error: "artifact not found" }, 404, noStore);
+    }
+    return c.json(
+      { error: "this key does not have access to this page" },
+      403,
+      noStore,
+    );
+  }
+  const version = parseVersionParam(c.req.query("v"), record.currentVersion);
+  if (typeof version !== "number") {
+    return c.json({ error: version.error }, version.status, noStore);
+  }
+  const content = await store.getContent(record.id, version);
+  if (content === null || content.encrypted === null) {
+    return c.json(
+      { error: "this version is not password-protected" },
+      404,
+      noStore,
+    );
+  }
+  const sealed = await store.getContentKeyWrap(record.id, version);
+  if (sealed === null) {
+    return c.json(
+      { error: "team key unlock is not enabled for this version" },
+      404,
+      noStore,
+    );
+  }
+  const secret = c.env.CONTENT_KEY_WRAP_SECRET?.trim() ?? "";
+  if (secret === "") {
+    return c.json(
+      { error: "team key unlock is not configured on this server" },
+      503,
+      noStore,
+    );
+  }
+  try {
+    const key = await unsealContentKey(
+      secret,
+      record.id,
+      version,
+      content.encrypted.salt,
+      sealed,
+    );
+    return c.json({ key, version }, 200, noStore);
+  } catch {
+    return c.json(
+      { error: "could not unwrap content key for this version" },
+      500,
+      noStore,
+    );
+  }
 });
 
 keysApi.get("/key", async (c) => {

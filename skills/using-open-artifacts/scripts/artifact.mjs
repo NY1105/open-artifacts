@@ -603,7 +603,7 @@ function ownerKeyIfAny() {
   return rememberSecret(value);
 }
 
-async function encryptContent(plaintext, password) {
+async function encryptContent(plaintext, password, options = {}) {
   const salt = webcrypto.getRandomValues(new Uint8Array(16));
   const iv = webcrypto.getRandomValues(new Uint8Array(12));
   const key = await pageKeyFor(password, salt, PBKDF2_ITERATIONS);
@@ -622,7 +622,16 @@ async function encryptContent(plaintext, password) {
     encrypted.ownerWrap = await ownerWrapFor(key, encrypted.salt, owner);
     encrypted.ownerPassword = await ownerPasswordFor(password, owner);
   }
-  return { content: toBase64(new Uint8Array(ciphertext)), encrypted };
+  let teamKey;
+  if (options.teamWrap) {
+    const raw = await webcrypto.subtle.exportKey("raw", key);
+    teamKey = toBase64(new Uint8Array(raw));
+  }
+  return {
+    content: toBase64(new Uint8Array(ciphertext)),
+    encrypted,
+    ...(teamKey ? { teamKey } : {}),
+  };
 }
 
 // Symmetric inverse of encryptContent. The server's /raw endpoint returns
@@ -784,9 +793,11 @@ async function prepareRecipePayload(recipePath, flags, artifactId = null) {
   }
   if (artifact.state) payload.state = artifact.state;
   if (password) {
+    const teamWrap = Boolean(flags.org || artifact.org);
     const encryptedPayload = await encryptContent(
       build.publishContent,
       password,
+      { teamWrap },
     );
     if (Buffer.byteLength(encryptedPayload.content) > MAX_CONTENT_BYTES) {
       fail(
@@ -795,6 +806,9 @@ async function prepareRecipePayload(recipePath, flags, artifactId = null) {
     }
     payload.content = encryptedPayload.content;
     payload.encrypted = encryptedPayload.encrypted;
+    if (encryptedPayload.teamKey) {
+      payload.teamKey = encryptedPayload.teamKey;
+    }
   }
   return { build, artifact, password, payload };
 }
@@ -3138,6 +3152,86 @@ async function commandKeys(sub, rest, flags) {
     await wrapPasswords(keysUrl, ownerKeyBound, flags);
     return;
   }
+  if (sub === "assign") {
+    const targetId = rest[0];
+    if (!targetId) {
+      fail(
+        "keys assign needs an artifact id and --group <team> (or --group none)",
+      );
+    }
+    const rawGroup = flags.group?.trim();
+    if (!rawGroup) {
+      fail("keys assign needs --group <team> (or --group none to remove)");
+    }
+    const nextGroup = rawGroup === "none" ? null : rawGroup;
+    const owner = await ownerKeyBound();
+    const pageUrl = `${keysUrl}/api/artifacts/${encodeURIComponent(targetId)}`;
+    const meta = await keyRequest("GET", pageUrl, undefined, owner);
+    if (meta.status !== 200) {
+      fail(
+        `keys assign failed (${meta.status}): ${meta.json.error ?? "artifact not found"}`,
+      );
+    }
+    const patchBody = { orgId: nextGroup };
+    if (meta.json.encrypted) {
+      patchBody.visibility = meta.json.visibility ?? "public";
+      if (nextGroup) {
+        const rawRes = await keyRequest(
+          "GET",
+          `${pageUrl}/raw?v=${meta.json.version}`,
+          undefined,
+          owner,
+        );
+        if (rawRes.status === 200 && rawRes.json?.ownerWrap) {
+          const te = new TextEncoder();
+          const ikm = await webcrypto.subtle.importKey(
+            "raw",
+            te.encode(ownerKey()),
+            "HKDF",
+            false,
+            ["deriveKey"],
+          );
+          const wrapKey = await webcrypto.subtle.deriveKey(
+            {
+              name: "HKDF",
+              hash: "SHA-256",
+              salt: te.encode("open-artifacts"),
+              info: te.encode("oa-owner-wrap-v1"),
+            },
+            ikm,
+            { name: "AES-GCM", length: 256 },
+            false,
+            ["decrypt"],
+          );
+          const unwrapped = await webcrypto.subtle.decrypt(
+            {
+              name: "AES-GCM",
+              iv: fromBase64(rawRes.json.ownerWrap.iv),
+              additionalData: te.encode(rawRes.json.salt),
+            },
+            wrapKey,
+            fromBase64(rawRes.json.ownerWrap.key),
+          );
+          patchBody.teamKey = toBase64(new Uint8Array(unwrapped));
+          patchBody.version = meta.json.version;
+        }
+      }
+    } else {
+      patchBody.visibility = nextGroup ? "org" : "private";
+    }
+    const patched = await keyRequest("PATCH", pageUrl, patchBody, owner);
+    if (patched.status !== 200) {
+      fail(
+        `keys assign failed (${patched.status}): ${patched.json.error ?? "unknown error"}`,
+      );
+    }
+    printOut(
+      nextGroup
+        ? `assigned ${targetId} to team "${nextGroup}"${patched.json.teamKey ? " (team key sealed)" : ""}.`
+        : `removed team assignment from ${targetId}.`,
+    );
+    return;
+  }
   if (sub === "revoke") {
     if (!rest[0]) fail("keys revoke needs a key id (see keys list)");
     const { status, json } = await keyRequest(
@@ -3152,7 +3246,7 @@ async function commandKeys(sub, rest, flags) {
     return;
   }
   fail(
-    "usage: artifact.mjs keys owner-init | owner-migrate | create (--group g | --pages id,... | --all) --label l [--expires date] [--out file] | list | revoke <id> | wrap-passwords --credentials <file>[,<file>...] [--apply]",
+    "usage: artifact.mjs keys owner-init | owner-migrate | create (--group g | --pages id,... | --all) --label l [--expires date] [--out file] | list | revoke <id> | assign <artifactId> --group <team|none> | wrap-passwords --credentials <file>[,<file>...] [--apply]",
   );
 }
 
@@ -3310,9 +3404,9 @@ commands:
   keys wrap-passwords --credentials <file>[,<file>] [--apply]
                        one-time: let the owner key open old password pages;
                        a dry run without --apply; prints ids and counts only
-  keys list | keys revoke <id>
-                       manage viewer keys (owner key from OPEN_ARTIFACTS_OWNER_KEY
-                       or ~/.config/open-artifacts/owner-key)
+  keys list | keys revoke <id> | keys assign <id> --group <team|none>
+                       manage viewer keys and assign docs to teams (owner key from
+                       OPEN_ARTIFACTS_OWNER_KEY or ~/.config/open-artifacts/owner-key)
   state list <id> [--prefix p] | state get <id> <key>
   state set <id> <key> --data '<json>'|@file [--if-version n]
   state delete <id> <key> [--if-version n]
