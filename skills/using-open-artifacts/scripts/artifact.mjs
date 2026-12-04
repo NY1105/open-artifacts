@@ -2732,11 +2732,32 @@ function formatAnnotationsText(data) {
 
   const comments = Array.isArray(data.comments) ? data.comments : [];
   const strokes = Array.isArray(data.strokes) ? data.strokes : [];
+  const doc =
+    data.document && typeof data.document === "object" ? data.document : null;
+  const hasDocText = Boolean(
+    doc &&
+      ((typeof doc.title === "string" && doc.title.trim()) ||
+        (typeof doc.body === "string" && doc.body.trim())),
+  );
 
-  if (comments.length === 0 && strokes.length === 0) {
+  if (!hasDocText && comments.length === 0 && strokes.length === 0) {
     lines.push("");
     lines.push("No annotations yet.");
     return lines.join("\n");
+  }
+
+  if (hasDocText && doc) {
+    lines.push("");
+    lines.push("Document:");
+    if (typeof doc.title === "string" && doc.title.trim()) {
+      lines.push(`  Title: ${doc.title.trim()}`);
+    }
+    if (typeof doc.body === "string" && doc.body.trim()) {
+      lines.push("  Body:");
+      for (const bodyLine of doc.body.replace(/\r\n/g, "\n").split("\n")) {
+        lines.push(`    ${bodyLine}`);
+      }
+    }
   }
 
   lines.push("");

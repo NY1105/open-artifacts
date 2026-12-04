@@ -9,6 +9,11 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import type { AppContext } from "./api";
 import { bearerToken, parseVersionParam, storeFrom } from "./api";
+import {
+  BLANK_DOC_STATE_KEY,
+  ensureScratchpad,
+  SCRATCHPAD_ID,
+} from "./sketchpad";
 import type { AnnotationRecord, ArtifactRecord } from "./store";
 import { generateWriteToken, sha256Hex, timingSafeEqual } from "./tokens";
 import { escapeHtml } from "./wrap";
@@ -506,6 +511,9 @@ async function resolveAccess(
 ): Promise<AccessResult> {
   const store = storeFrom(c);
   const id = c.req.param("id") ?? "";
+  if (id === SCRATCHPAD_ID) {
+    await ensureScratchpad(c);
+  }
   const record = await store.get(id);
   if (record === null) {
     return {
@@ -585,11 +593,38 @@ async function snapshotPayload(
     else comments.push(item);
   }
 
+  let documentPayload:
+    | { title: string; body: string; surface: string; updatedAt: string }
+    | undefined;
+  if (record.stateMode !== null && !record.encrypted) {
+    const docState = await storeFrom(c).getState(
+      record.id,
+      BLANK_DOC_STATE_KEY,
+    );
+    if (
+      docState !== null &&
+      docState.value !== null &&
+      typeof docState.value === "object"
+    ) {
+      const val = docState.value as Record<string, unknown>;
+      if (typeof val.title === "string" || typeof val.body === "string") {
+        if (docState.updatedAt > updatedAt) updatedAt = docState.updatedAt;
+        documentPayload = {
+          title: typeof val.title === "string" ? val.title : "",
+          body: typeof val.body === "string" ? val.body : "",
+          surface: typeof val.surface === "string" ? val.surface : "dots",
+          updatedAt: docState.updatedAt,
+        };
+      }
+    }
+  }
+
   return {
     artifactId: record.id,
     title: record.title,
     version: versionFilter ?? record.currentVersion,
     updatedAt,
+    ...(documentPayload !== undefined ? { document: documentPayload } : {}),
     comments,
     strokes,
     drawingSvg: buildAnnotationsSvg(strokes, comments),

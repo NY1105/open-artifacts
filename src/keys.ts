@@ -26,6 +26,7 @@ import type { AppContext } from "./api";
 import { artifactUrl, storeFrom } from "./api";
 import type { Authorizer } from "./authorizer";
 import { GROUP_PATTERN, validateVisibility } from "./authorizer";
+import { SCRATCHPAD_ID } from "./sketchpad";
 import type { AccessKeyMeta, KeyScope } from "./store";
 import { sha256Hex, timingSafeEqual } from "./tokens";
 
@@ -235,7 +236,9 @@ keysApi.get("/artifacts", async (c) => {
   const cut = records.length > DIRECTORY_CAP;
   const artifacts = records
     .slice(0, DIRECTORY_CAP)
-    .filter((record) => canViewWithKey(grant, record))
+    .filter(
+      (record) => record.id !== SCRATCHPAD_ID && canViewWithKey(grant, record),
+    )
     .map((record) => ({
       id: record.id,
       number: record.number,

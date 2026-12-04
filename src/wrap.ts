@@ -17,6 +17,13 @@ import { MARKED_SOURCE } from "./generated/marked-source";
 import { CLOSE_SVG, HANDOFF_SVG, HANDOFF_SVGS, handoffScript } from "./handoff";
 import { HANDOFF_CSS } from "./handoff/styles";
 import type { Brand, StatusTheme } from "./home";
+import {
+  SCRATCHPAD_DESCRIPTION,
+  SCRATCHPAD_FAVICON,
+  SCRATCHPAD_ID,
+  SCRATCHPAD_PATH,
+  SCRATCHPAD_TITLE,
+} from "./sketchpad-constants";
 
 export function escapeHtml(value: string): string {
   return value
@@ -251,6 +258,13 @@ img,video,canvas{max-width:100%}
 .oa-header-back:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
 @media (hover:hover) and (pointer:fine){.oa-header-back:hover{color:var(--oa-fg);background:color-mix(in oklab,var(--oa-fg),transparent 90%)}}
 @media (pointer:coarse){.oa-header-back{min-height:44px}}
+.oa-nav-sketchpad{display:inline-flex;align-items:center;gap:.35rem;flex-shrink:0;min-height:28px;padding:.2rem .55rem;border:1px solid var(--oa-border);border-radius:6px;background:var(--oa-bg);color:var(--oa-fg);font-size:.75rem;font-weight:500;line-height:1;text-decoration:none;transition:color .15s,background .15s,border-color .15s}
+.oa-nav-sketchpad svg{display:block;width:13px;height:13px;color:var(--oa-muted);transition:color .15s}
+.oa-nav-sketchpad[aria-current="page"]{border-color:color-mix(in oklab,var(--oa-accent),transparent 45%);background:color-mix(in oklab,var(--oa-accent),transparent 90%);color:var(--oa-accent)}
+.oa-nav-sketchpad[aria-current="page"] svg{color:var(--oa-accent)}
+.oa-nav-sketchpad:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
+@media (hover:hover) and (pointer:fine){.oa-nav-sketchpad:hover{background:color-mix(in oklab,var(--oa-fg),transparent 93%);border-color:color-mix(in oklab,var(--oa-fg),transparent 75%)}.oa-nav-sketchpad:hover svg{color:var(--oa-fg)}}
+@media (pointer:coarse){.oa-nav-sketchpad{min-height:44px}}
 .oa-header-overflow{display:flex;align-items:center;min-width:0}
 .oa-header-panel{display:flex;align-items:center;gap:.75rem;min-width:0}
 .oa-header-control-label,.oa-header-action-label{display:none}
@@ -294,6 +308,7 @@ img,video,canvas{max-width:100%}
 .oa-header-panel .oa-version-select,.oa-header-panel .oa-visibility-select{max-width:9rem}
 .oa-header-panel .oa-header-control-label,.oa-header-panel .oa-header-action-label{display:inline;color:var(--oa-muted);font-size:.75rem;font-weight:400}
 .oa-header-panel .oa-brand{width:100%;min-height:36px;padding:.375rem}
+.oa-header-panel .oa-nav-sketchpad{width:100%;min-height:36px;padding:.375rem .5rem;border:0}
 .oa-header-panel [data-oa-header-secondary]{justify-content:flex-start;gap:.5rem;width:100%;height:36px;padding:0 .375rem}
 .oa-header-panel #oa-theme-toggle{justify-content:flex-start;gap:.5rem;width:100%;height:36px;padding:0 .375rem}
 }
@@ -360,6 +375,9 @@ const MORE_DOTS_SVG =
 // Back arrow for the "Pages" link to the directory.
 const BACK_SVG =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M15 18l-6-6 6-6"/></svg>';
+// Pen nib icon for the Navbar "Sketchpad" quick link.
+const SKETCHPAD_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>';
 const BRAND_SVG =
   '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M20.0833 15.1999L21.2854 15.9212C21.5221 16.0633 21.5989 16.3704 21.4569 16.6072C21.4146 16.6776 21.3557 16.7365 21.2854 16.7787L12.5144 22.0412C12.1977 22.2313 11.8021 22.2313 11.4854 22.0412L2.71451 16.7787C2.47772 16.6366 2.40093 16.3295 2.54301 16.0927C2.58523 16.0223 2.64413 15.9634 2.71451 15.9212L3.9166 15.1999L11.9999 20.0499L20.0833 15.1999ZM20.0833 10.4999L21.2854 11.2212C21.5221 11.3633 21.5989 11.6704 21.4569 11.9072C21.4146 11.9776 21.3557 12.0365 21.2854 12.0787L11.9999 17.6499L2.71451 12.0787C2.47772 11.9366 2.40093 11.6295 2.54301 11.3927C2.58523 11.3223 2.64413 11.2634 2.71451 11.2212L3.9166 10.4999L11.9999 15.3499L20.0833 10.4999ZM12.5144 1.30864L21.2854 6.5712C21.5221 6.71327 21.5989 7.0204 21.4569 7.25719C21.4146 7.32757 21.3557 7.38647 21.2854 7.42869L11.9999 12.9999L2.71451 7.42869C2.47772 7.28662 2.40093 6.97949 2.54301 6.7427C2.58523 6.67232 2.64413 6.61343 2.71451 6.5712L11.4854 1.30864C11.8021 1.11864 12.1977 1.11864 12.5144 1.30864ZM11.9999 3.33233L5.88723 6.99995L11.9999 10.6676L18.1126 6.99995L11.9999 3.33233Z"/></svg>';
 // Live editor toggle: a crosshair — the same "pick an element" glyph as
@@ -433,6 +451,7 @@ function headerHtml(
   handoffEnabled = false,
   directoryLink = true,
   number: number | null = null,
+  activeArtifactId?: string,
 ): string {
   // A primary brand (BRAND_NAME) always names itself and links its own root,
   // ignoring BRAND_URL; a self-hoster without BRAND_NAME shows the neutral
@@ -441,6 +460,8 @@ function headerHtml(
   const chip = href
     ? `<a class="oa-brand" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" title="Made with ${escapeHtml(brand.name)}">${BRAND_SVG}<span class="oa-brand-text">${escapeHtml(brand.name)}</span></a>`
     : "";
+  const isScratchpad = activeArtifactId === SCRATCHPAD_ID;
+  const sketchpad = `<a class="oa-nav-sketchpad" href="${SCRATCHPAD_PATH}"${isScratchpad ? ' aria-current="page"' : ""} title="${escapeHtml(SCRATCHPAD_TITLE)}">${SKETCHPAD_SVG}<span>Sketchpad</span></a>`;
   const theme = `<button id="oa-theme-toggle" type="button" aria-label="Toggle theme" aria-keyshortcuts="t" title="Toggle theme (T)"><span class="oa-header-action-label">Theme</span></button>`;
   const picker =
     versions && currentVersion && url
@@ -460,7 +481,7 @@ function headerHtml(
       ? `<button class="oa-handoff-toggle" type="button" data-oa-header-secondary aria-label="Open handoff recording" aria-expanded="false" aria-controls="oa-handoff-root" aria-keyshortcuts="h" title="Handoff recording (H)"><span aria-hidden="true">${HANDOFF_SVG}</span><span class="oa-header-action-label">Handoff</span></button>`
       : "";
   // Keep the service controls together, then place branding at the panel's far right edge.
-  const secondaryControls = `${picker}${share}${live}${handoff}`;
+  const secondaryControls = `${sketchpad}${picker}${share}${live}${handoff}`;
   const hasPanelControls = `${secondaryControls}${theme}${chip}`;
   const moreHidden = hasPanelControls ? "" : " hidden";
   const header = `<header class="oa-header">
@@ -2217,7 +2238,7 @@ export function hostShell(options: HostShellOptions): string {
 </head>
 <body>
 <div class="oa-toast-container" id="oa-toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
-${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, canManage, visibility, liveEnabled, handoffEnabled, true, number)}
+${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, canManage, visibility, liveEnabled, handoffEnabled, true, number, artifactId)}
 <div class="oa-loading" id="oa-loading" aria-label="Loading artifact" role="status"><div class="oa-loading-spin"></div></div>
 <iframe id="oa-frame" src="${escapeHtml(frameSrc)}" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write" title="${escapeHtml(title)}" fetchpriority="high"></iframe>
 ${liveEnabled ? liveChromeHtml(liveWsUrl ?? "", artifactId, canManage) : ""}
@@ -2382,6 +2403,21 @@ function stateRelayScript(artifactId: string): string {
     if(!m||typeof m!=="object")return;
     if(m.type==="oa:db:watch")watch();
     else if(m.type==="oa:db:unwatch")unwatch();
+    else if(m.type==="oa:nav:directory"){location.href="/a/"}
+    else if(m.type==="oa:blank:create"){
+      var bid=m.id;
+      var bh={"content-type":"application/json"};
+      var bk=savedKey();if(bk)bh["x-oa-key"]=bk;
+      fetch("/api/blank",{method:"POST",headers:bh,body:"{}",cache:"no-store"})
+        .then(function(r){return r.json().catch(function(){return{}}).then(function(j){return{status:r.status,json:j}})})
+        .then(function(r){
+          if(r.status>=200&&r.status<300&&r.json&&r.json.id){
+            location.href="/a/"+encodeURIComponent(r.json.id);
+          }else{
+            post({type:"oa:blank:reply",id:bid,ok:false,status:r.status,error:(r.json&&r.json.error)||("HTTP "+r.status)});
+          }
+        },function(){post({type:"oa:blank:reply",id:bid,ok:false,status:0,error:"network error"})});
+    }
     else if(m.type==="oa:db"){
       var id=m.id;
       run(m.op,m.args).then(function(r){
@@ -3475,7 +3511,7 @@ input.focus();
 <style>${RESET_CSS}${UNLOCK_CSS}</style>
 </head>
 <body>
-${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, canManage, visibility, false, false, true, number)}
+${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, canManage, visibility, false, false, true, number, artifactId)}
 <div class="oa-unlock">
   <form class="oa-card" id="oa-form">
     <div class="oa-emoji">${escapeHtml(favicon)}</div>
@@ -3616,6 +3652,22 @@ const DIRECTORY_CSS = `
 .oa-dir-loading{display:none;min-height:calc(100dvh - var(--oa-header-h) - 3rem);align-items:center;justify-content:center;color:var(--oa-muted);font-size:.875rem}
 .oa-has-key .oa-dir-loading{display:flex}
 .oa-has-key #oa-dir-locked{display:none}
+.oa-dir-pinned{display:flex;align-items:stretch;gap:.5rem;margin-bottom:.85rem}
+.oa-dir-pinned-card{flex:1;min-width:0;display:flex;align-items:center;gap:.7rem;padding:.7rem .85rem;border:1px solid color-mix(in oklab,var(--oa-accent),var(--oa-border) 55%);border-radius:8px;background:color-mix(in oklab,var(--oa-accent),var(--oa-bg) 94%);color:var(--oa-fg);text-decoration:none;transition:background .15s,border-color .15s}
+@media (hover:hover) and (pointer:fine){.oa-dir-pinned-card:hover{background:color-mix(in oklab,var(--oa-accent),var(--oa-bg) 89%);border-color:var(--oa-accent)}}
+.oa-dir-pinned-card:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
+.oa-dir-pinned-fav{font-size:1.15rem;line-height:1;flex-shrink:0}
+.oa-dir-pinned-body{display:flex;flex-direction:column;gap:.15rem;flex:1;min-width:0}
+.oa-dir-pinned-head{display:flex;align-items:center;gap:.45rem;min-width:0}
+.oa-dir-pinned-title{font-weight:600;font-size:.9rem;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oa-dir-pin-badge{flex-shrink:0;padding:.08rem .4rem;border-radius:999px;background:color-mix(in oklab,var(--oa-accent),transparent 84%);color:var(--oa-accent);font-size:.66rem;font-weight:600;letter-spacing:.02em;text-transform:uppercase}
+.oa-dir-pinned-desc{color:var(--oa-muted);font-size:.78rem;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oa-dir-pinned-cta{flex-shrink:0;color:var(--oa-accent);font-size:.75rem;font-weight:600;white-space:nowrap}
+.oa-dir-new-blank{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;padding:0 .8rem;border:1px solid var(--oa-border);border-radius:8px;background:var(--oa-bg);color:var(--oa-fg);font:inherit;font-size:.75rem;font-weight:500;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s}
+@media (hover:hover) and (pointer:fine){.oa-dir-new-blank:hover{background:var(--oa-surface);border-color:color-mix(in oklab,var(--oa-fg),transparent 72%)}}
+.oa-dir-new-blank:focus-visible{outline:none;border-color:var(--oa-accent);box-shadow:var(--oa-focus-ring)}
+.oa-dir-new-blank:disabled{opacity:.55;cursor:wait}
+@media (max-width:40rem){.oa-dir-pinned{flex-direction:column}.oa-dir-new-blank{min-height:36px}.oa-dir-pinned-cta{display:none}}
 .oa-dir-tools{display:flex;flex-wrap:wrap;gap:.6rem;margin-bottom:.75rem}
 .oa-dir-tools input,.oa-dir-tools select{height:28px;padding:0 .6rem;border:1px solid var(--oa-border);border-radius:6px;background:var(--oa-bg);color:var(--oa-fg);font:inherit;font-size:.75rem}
 .oa-dir-tools input{flex:1 1 14rem;min-width:0}
@@ -3777,6 +3829,26 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
     return "ok";
   }
   [q,group,lock,sort].forEach(function(el){el.addEventListener("input",render)});
+  var newBlankBtn=$("oa-dir-new-blank");
+  if(newBlankBtn){
+    newBlankBtn.addEventListener("click",async function(){
+      if(newBlankBtn.disabled)return;
+      newBlankBtn.disabled=true;
+      newBlankBtn.textContent="Creating…";
+      try{
+        var headers={"content-type":"application/json"};
+        var k=getKey();if(k)headers["x-oa-key"]=k;
+        var res=await fetch("/api/blank",{method:"POST",headers:headers,body:"{}",cache:"no-store"});
+        var body=await res.json().catch(function(){return{}});
+        if(res.ok&&body.id){location.href="/a/"+encodeURIComponent(body.id);return}
+        newBlankBtn.textContent=res.status===401||res.status===403?"Owner key needed":"Failed";
+        setTimeout(function(){newBlankBtn.textContent="+ New Blank";newBlankBtn.disabled=false},2200);
+      }catch(e){
+        newBlankBtn.textContent="Failed";
+        setTimeout(function(){newBlankBtn.textContent="+ New Blank";newBlankBtn.disabled=false},2200);
+      }
+    });
+  }
   form.addEventListener("submit",async function(event){
     event.preventDefault();
     error.textContent="";
@@ -3844,6 +3916,20 @@ ${headerHtml("📚", "Directory", brand, branded, brandUrl, undefined, undefined
     </form>
   </div>
   <section id="oa-dir-list" aria-label="Pages" hidden>
+    <div class="oa-dir-pinned" id="oa-dir-pinned">
+      <a class="oa-dir-pinned-card" href="${SCRATCHPAD_PATH}">
+        <span class="oa-dir-pinned-fav" aria-hidden="true">${SCRATCHPAD_FAVICON}</span>
+        <span class="oa-dir-pinned-body">
+          <span class="oa-dir-pinned-head">
+            <span class="oa-dir-pinned-title">${escapeHtml(SCRATCHPAD_TITLE)}</span>
+            <span class="oa-dir-pin-badge">Pinned</span>
+          </span>
+          <span class="oa-dir-pinned-desc">${escapeHtml(SCRATCHPAD_DESCRIPTION)}</span>
+        </span>
+        <span class="oa-dir-pinned-cta" aria-hidden="true">Open →</span>
+      </a>
+      <button type="button" class="oa-dir-new-blank" id="oa-dir-new-blank" title="Create a fresh standalone blank canvas">+ New Blank</button>
+    </div>
     <div class="oa-dir-tools">
       <input type="search" id="oa-dir-q" placeholder="Search #, title or description" aria-label="Search number, title or description">
       <select id="oa-dir-group" aria-label="Group"><option value="">All groups</option></select>
@@ -3979,7 +4065,7 @@ form.addEventListener("submit",async function(event){
 <style>${RESET_CSS}${UNLOCK_CSS}</style>
 </head>
 <body>
-${headerHtml("🔑", "Private page", brand, branded, brandUrl)}
+${headerHtml("🔑", "Private page", brand, branded, brandUrl, undefined, undefined, undefined, false, "public", false, false, true, null, artifactId)}
 <div class="oa-unlock">
   <form class="oa-card" id="oa-key-form">
     <div class="oa-emoji">🔑</div>

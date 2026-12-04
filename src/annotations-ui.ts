@@ -278,6 +278,7 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
   }
   window.addEventListener("resize",syncSize);
   window.addEventListener("load",syncSize);
+  window.addEventListener("oa:document-hydrated",function(){syncSize();renderHighlights()});
 
   function findNearestSection(docY){
     if(!document.body)return "";
@@ -699,14 +700,24 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
   eraserCursor.id="oa-ann-eraser-cursor";
   document.documentElement.appendChild(eraserCursor);
 
+  function blurEditableFocus(){
+    var ae=document.activeElement;
+    if(ae&&isEditableTarget(ae)&&typeof ae.blur==="function"){
+      ae.blur();
+    }
+  }
+
   function setPenMode(on){
     state.penMode=!!on;
-    if(state.penMode&&state.eraserMode){
-      state.eraserMode=false;
-      eraserBtn.setAttribute("aria-pressed","false");
-      document.documentElement.classList.remove("oa-ann-eraser-mode");
-      eraserCursor.style.display="none";
-      clearEraseHover();
+    if(state.penMode){
+      blurEditableFocus();
+      if(state.eraserMode){
+        state.eraserMode=false;
+        eraserBtn.setAttribute("aria-pressed","false");
+        document.documentElement.classList.remove("oa-ann-eraser-mode");
+        eraserCursor.style.display="none";
+        clearEraseHover();
+      }
     }
     penBtn.setAttribute("aria-pressed",state.penMode?"true":"false");
     document.documentElement.classList.toggle("oa-ann-pen-mode",state.penMode);
@@ -715,10 +726,13 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
 
   function setEraserMode(on){
     state.eraserMode=!!on;
-    if(state.eraserMode&&state.penMode){
-      state.penMode=false;
-      penBtn.setAttribute("aria-pressed","false");
-      document.documentElement.classList.remove("oa-ann-pen-mode");
+    if(state.eraserMode){
+      blurEditableFocus();
+      if(state.penMode){
+        state.penMode=false;
+        penBtn.setAttribute("aria-pressed","false");
+        document.documentElement.classList.remove("oa-ann-pen-mode");
+      }
     }
     eraserBtn.setAttribute("aria-pressed",state.eraserMode?"true":"false");
     document.documentElement.classList.toggle("oa-ann-eraser-mode",state.eraserMode);
@@ -973,7 +987,8 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
   function updatePill(){
     var total=state.strokes.length+state.comments.length;
     var uOk=canUndo(),rOk=canRedo();
-    var show=total>0||state.penMode||state.eraserMode||rOk||!!(gesture&&gesture.drawing);
+    var isSketchpad=!!document.getElementById("oa-pad-sheet");
+    var show=isSketchpad||total>0||state.penMode||state.eraserMode||rOk||!!(gesture&&gesture.drawing);
     pill.hidden=!show;
     pill.setAttribute("data-empty",total===0?"true":"false");
     countEl.textContent=total>0?String(total):"";
@@ -1003,7 +1018,7 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
     if(el.isContentEditable)return true;
     var tag=el.nodeName;
     if(tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT")return true;
-    return !!(el.closest&&el.closest('[contenteditable="true"],[contenteditable=""]'));
+    return !!(el.closest&&el.closest('[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"]'));
   }
 
   function ptSegDistSq(px,py,x1,y1,x2,y2){
@@ -1101,6 +1116,7 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
   function enterDraw(){
     if(!gesture||gesture.drawing)return;
     gesture.drawing=true;
+    blurEditableFocus();
     if(gesture.timer){clearTimeout(gesture.timer);gesture.timer=null}
     state.hidden=false;
     layer.setAttribute("data-hidden","false");
