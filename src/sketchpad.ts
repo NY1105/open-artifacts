@@ -321,9 +321,12 @@ export function buildBlankDocumentHtml(
     font-size: 11px;
     color: var(--oa-fg);
   }
+  @media (pointer: coarse), (hover: none), (max-width: 640px) {
+    .oa-pad-hint { display: none; }
+  }
   @media (max-width: 640px) {
     .oa-pad-bar { padding: 8px 12px; }
-    .oa-pad-sheet { padding: 28px 18px 120px; }
+    .oa-pad-sheet { padding: 28px 18px calc(140px + env(safe-area-inset-bottom, 0px)); }
   }
 </style>
 

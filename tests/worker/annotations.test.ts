@@ -582,4 +582,28 @@ describe("Viewer iframe clipboard-write permission & annotations overlay wiring"
     );
     expect(keyHtml).not.toMatch(/sandbox="[^"]*allow-same-origin/);
   });
+
+  it("includes phone-first draw bar layout, safe-area inset, stroke sizes, Done control, and touch-device hint hiding", async () => {
+    const pub = await createArtifact();
+    const hostHtml = await (
+      await exports.default.fetch(`${BASE}/a/${pub.id}`)
+    ).text();
+    expect(hostHtml).toContain("viewport-fit=cover");
+
+    const frameHtml = await (
+      await exports.default.fetch(`${BASE}/a/${pub.id}/frame`)
+    ).text();
+    expect(frameHtml).toContain("viewport-fit=cover");
+    expect(frameHtml).toContain("env(safe-area-inset-bottom");
+    expect(frameHtml).toContain("@media (max-width:640px)");
+    expect(frameHtml).toContain("oa-ann-done");
+    expect(frameHtml).toContain("oa-ann-size");
+    expect(frameHtml).toContain("overscroll-behavior:none");
+
+    const padFrameHtml = await (
+      await exports.default.fetch(`${BASE}/a/scratchpad/frame`)
+    ).text();
+    expect(padFrameHtml).toContain("@media (pointer: coarse)");
+    expect(padFrameHtml).toContain(".oa-pad-hint");
+  });
 });
