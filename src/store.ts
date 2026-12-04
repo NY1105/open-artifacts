@@ -204,6 +204,52 @@ export interface ArtifactStore {
   ): Promise<
     { ok: true } | { ok: false; reason: "conflict"; current: StateDoc | null }
   >;
+
+  // Whole-document annotations: freehand strokes and quote/point comments
+  // (src/annotations-api.ts). Kept across versions; deleted with the page.
+  listAnnotations(artifactId: string): Promise<AnnotationRecord[]>;
+  countAnnotations(artifactId: string): Promise<number>;
+  addAnnotation(
+    artifactId: string,
+    kind: AnnotationKind,
+    version: number,
+    payloadJson: string,
+    deleteTokenHash: string | null,
+  ): Promise<AnnotationRecord>;
+  getAnnotationAuth(
+    artifactId: string,
+    annotationId: string,
+  ): Promise<{
+    id: string;
+    kind: AnnotationKind;
+    version: number;
+    payload: string;
+    deleteTokenHash: string | null;
+    createdAt: string;
+  } | null>;
+  updateAnnotationPayload(
+    artifactId: string,
+    annotationId: string,
+    payloadJson: string,
+  ): Promise<AnnotationRecord | null>;
+  deleteAnnotation(artifactId: string, annotationId: string): Promise<boolean>;
+  deleteAnnotationsByIds(
+    artifactId: string,
+    annotationIds: string[],
+  ): Promise<number>;
+  clearAnnotations(artifactId: string): Promise<number>;
+}
+
+export type AnnotationKind = "stroke" | "comment";
+
+export interface AnnotationRecord {
+  id: string;
+  artifactId: string;
+  kind: AnnotationKind;
+  version: number;
+  payload: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 // Doc numbers (#N): this table hands out each number once. AUTOINCREMENT
@@ -317,6 +363,20 @@ const SCHEMA = [
     updated_at TEXT NOT NULL,
     PRIMARY KEY (artifact_id, key)
   )`,
+  // Whole-document annotations (strokes and quote/point comments).
+  // Kept across versions; deleted with the page.
+  `CREATE TABLE IF NOT EXISTS annotations (
+    id TEXT PRIMARY KEY,
+    artifact_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    payload TEXT NOT NULL,
+    delete_token_hash TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_annotations_artifact_created
+    ON annotations(artifact_id, created_at)`,
 ];
 
 // Convention (#33): SCHEMA is the full current shape for fresh DBs; MIGRATIONS
@@ -420,6 +480,20 @@ const MIGRATIONS = [
   `ALTER TABLE artifacts ADD COLUMN number INTEGER`,
   DOC_NUMBERS,
   ...NUMBER_UNNUMBERED,
+  // Whole-document annotations (new table): idempotent CREATE so existing
+  // production D1 databases pick it up on first request.
+  `CREATE TABLE IF NOT EXISTS annotations (
+    id TEXT PRIMARY KEY,
+    artifact_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    payload TEXT NOT NULL,
+    delete_token_hash TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_annotations_artifact_created
+    ON annotations(artifact_id, created_at)`,
 ];
 
 // After the ALTERs above add columns to existing rows with empty defaults,
@@ -1092,6 +1166,7 @@ export class D1R2Store implements ArtifactStore {
       this.db.prepare("DELETE FROM comments WHERE artifact_id = ?").bind(id),
       this.db.prepare("DELETE FROM handoffs WHERE artifact_id = ?").bind(id),
       this.db.prepare("DELETE FROM page_state WHERE artifact_id = ?").bind(id),
+      this.db.prepare("DELETE FROM annotations WHERE artifact_id = ?").bind(id),
       this.db.prepare("DELETE FROM doc_numbers WHERE artifact_id = ?").bind(id),
     ]);
   }
@@ -1619,6 +1694,190 @@ export class D1R2Store implements ArtifactStore {
       .bind(handoffId, artifactId)
       .run();
   }
+
+  // --- Whole-document annotations (strokes + quote/point comments) ---
+
+  async listAnnotations(artifactId: string): Promise<AnnotationRecord[]> {
+    await ensureSchema(this.db);
+    const { results } = await this.db
+      .prepare(
+        `SELECT id, artifact_id, kind, version, payload, created_at, updated_at
+         FROM annotations
+         WHERE artifact_id = ?
+         ORDER BY created_at ASC, id ASC
+         LIMIT 1000`,
+      )
+      .bind(artifactId)
+      .all<AnnotationRow>();
+    return results.map(toAnnotationRecord);
+  }
+
+  async countAnnotations(artifactId: string): Promise<number> {
+    await ensureSchema(this.db);
+    const row = await this.db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM annotations WHERE artifact_id = ?",
+      )
+      .bind(artifactId)
+      .first<{ count: number }>();
+    return row?.count ?? 0;
+  }
+
+  async addAnnotation(
+    artifactId: string,
+    kind: AnnotationKind,
+    version: number,
+    payloadJson: string,
+    deleteTokenHash: string | null,
+  ): Promise<AnnotationRecord> {
+    await ensureSchema(this.db);
+    const id = generateId();
+    const now = new Date().toISOString();
+    await this.db
+      .prepare(
+        `INSERT INTO annotations (id, artifact_id, kind, version, payload, delete_token_hash, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        id,
+        artifactId,
+        kind,
+        version,
+        payloadJson,
+        deleteTokenHash,
+        now,
+        now,
+      )
+      .run();
+    return {
+      id,
+      artifactId,
+      kind,
+      version,
+      payload: payloadJson,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  async getAnnotationAuth(
+    artifactId: string,
+    annotationId: string,
+  ): Promise<{
+    id: string;
+    kind: AnnotationKind;
+    version: number;
+    payload: string;
+    deleteTokenHash: string | null;
+    createdAt: string;
+  } | null> {
+    await ensureSchema(this.db);
+    const row = await this.db
+      .prepare(
+        `SELECT id, kind, version, payload, delete_token_hash, created_at
+         FROM annotations
+         WHERE id = ? AND artifact_id = ?`,
+      )
+      .bind(annotationId, artifactId)
+      .first<{
+        id: string;
+        kind: string;
+        version: number;
+        payload: string;
+        delete_token_hash: string | null;
+        created_at: string;
+      }>();
+    if (!row) return null;
+    return {
+      id: row.id,
+      kind: row.kind === "stroke" ? "stroke" : "comment",
+      version: row.version,
+      payload: row.payload,
+      deleteTokenHash: row.delete_token_hash,
+      createdAt: row.created_at,
+    };
+  }
+
+  async updateAnnotationPayload(
+    artifactId: string,
+    annotationId: string,
+    payloadJson: string,
+  ): Promise<AnnotationRecord | null> {
+    await ensureSchema(this.db);
+    const now = new Date().toISOString();
+    const row = await this.db
+      .prepare(
+        `UPDATE annotations
+         SET payload = ?, updated_at = ?
+         WHERE id = ? AND artifact_id = ?
+         RETURNING id, artifact_id, kind, version, payload, created_at, updated_at`,
+      )
+      .bind(payloadJson, now, annotationId, artifactId)
+      .first<AnnotationRow>();
+    return row ? toAnnotationRecord(row) : null;
+  }
+
+  async deleteAnnotation(
+    artifactId: string,
+    annotationId: string,
+  ): Promise<boolean> {
+    await ensureSchema(this.db);
+    const result = await this.db
+      .prepare("DELETE FROM annotations WHERE id = ? AND artifact_id = ?")
+      .bind(annotationId, artifactId)
+      .run();
+    return (result.meta.changes ?? 0) > 0;
+  }
+
+  async deleteAnnotationsByIds(
+    artifactId: string,
+    annotationIds: string[],
+  ): Promise<number> {
+    if (annotationIds.length === 0) return 0;
+    await ensureSchema(this.db);
+    let deleted = 0;
+    const stmt = this.db.prepare(
+      "DELETE FROM annotations WHERE id = ? AND artifact_id = ?",
+    );
+    const results = await this.db.batch(
+      annotationIds.map((id) => stmt.bind(id, artifactId)),
+    );
+    for (const r of results) {
+      deleted += r.meta.changes ?? 0;
+    }
+    return deleted;
+  }
+
+  async clearAnnotations(artifactId: string): Promise<number> {
+    await ensureSchema(this.db);
+    const result = await this.db
+      .prepare("DELETE FROM annotations WHERE artifact_id = ?")
+      .bind(artifactId)
+      .run();
+    return result.meta.changes ?? 0;
+  }
+}
+
+interface AnnotationRow {
+  id: string;
+  artifact_id: string;
+  kind: string;
+  version: number;
+  payload: string;
+  created_at: string;
+  updated_at: string;
+}
+
+function toAnnotationRecord(row: AnnotationRow): AnnotationRecord {
+  return {
+    id: row.id,
+    artifactId: row.artifact_id,
+    kind: row.kind === "stroke" ? "stroke" : "comment",
+    version: row.version,
+    payload: row.payload,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
 }
 
 interface CommentRow {

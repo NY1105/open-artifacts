@@ -514,3 +514,7 @@ envelope — run
 `node "$ARTIFACT_CLI" show <id> [--v N] [--password ...]` instead, which
 decrypts locally using the supplied or stored credential. Viewer URLs also
 accept `?v=N`.
+
+### Reading annotations (drawings & quote comments)
+
+To inspect user-drawn ink annotations and double-right-click quote comments on an artifact, run `open-artifacts annotations <id-or-url>` (or `node "$ARTIFACT_CLI" annotations <id-or-url>`). Pass `--json` for structured agent output, `--svg <out.svg>` to export the vector overlay, or `--render <out.png>` to capture a flattened visual screenshot of the annotated page for inspection. Never print tokens or keys from config or credentials.

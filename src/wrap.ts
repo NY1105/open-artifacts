@@ -1,4 +1,11 @@
 import { buildTextAnchor, reAnchor } from "./anchor";
+import {
+  annotationsRelayScript,
+  FRAME_ANNOTATIONS_CSS,
+  FRAME_ANNOTATIONS_SCRIPT,
+  FRAME_CLIPBOARD_SCRIPT,
+  HOST_CLIPBOARD_RELAY_SCRIPT,
+} from "./annotations-ui";
 import type { Visibility } from "./authorizer";
 import type {
   ArtifactFormat,
@@ -1148,8 +1155,9 @@ document.getElementById("oa-content").innerHTML=marked.parse(${jsonForInlineScri
 <head>
 <meta charset="utf-8">
 ${cspMeta}<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>${FRAME_RESET_CSS}${format === "markdown" ? MARKDOWN_CSS : ""}${FRAME_SHELL_CSS}${FRAME_ANCHOR_CSS}${FRAME_TEXT_CSS}</style>
+<style>${FRAME_RESET_CSS}${format === "markdown" ? MARKDOWN_CSS : ""}${FRAME_SHELL_CSS}${FRAME_ANCHOR_CSS}${FRAME_TEXT_CSS}${FRAME_ANNOTATIONS_CSS}</style>
 <script nonce="${nonce}">${FRAME_DB_SCRIPT}</script>
+<script nonce="${nonce}">${FRAME_CLIPBOARD_SCRIPT}</script>
 </head>
 <body>
 ${body}
@@ -1159,6 +1167,7 @@ ${body}
 <script nonce="${nonce}">${FRAME_LINK_SCRIPT}</script>
 <script nonce="${nonce}">${FRAME_ANCHOR_SCRIPT}</script>
 <script nonce="${nonce}">${FRAME_TEXT_SCRIPT}</script>
+<script nonce="${nonce}">${FRAME_ANNOTATIONS_SCRIPT}</script>
 <script nonce="${nonce}">${FRAME_LIVE_PICKER_SCRIPT}</script>
 ${handoffEnabled ? `<script nonce="${nonce}">${FRAME_HANDOFF_RECORD_SCRIPT}</script>` : ""}
 ${handoffEnabled ? `<script nonce="${nonce}">${FRAME_HANDOFF_PLAY_SCRIPT}</script>` : ""}
@@ -2440,7 +2449,7 @@ export function hostShell(options: HostShellOptions): string {
 <div class="oa-toast-container" id="oa-toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
 ${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, artifactId, openCommentsCount(commentsList), canManage, visibility, liveEnabled, handoffEnabled, true, number)}
 <div class="oa-loading" id="oa-loading" aria-label="Loading artifact" role="status"><div class="oa-loading-spin"></div></div>
-<iframe id="oa-frame" src="${escapeHtml(frameSrc)}" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" title="${escapeHtml(title)}" fetchpriority="high"></iframe>
+<iframe id="oa-frame" src="${escapeHtml(frameSrc)}" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write" title="${escapeHtml(title)}" fetchpriority="high"></iframe>
 ${drawer}
 ${liveEnabled ? liveChromeHtml(liveWsUrl ?? "", artifactId, canManage) : ""}
 ${handoffEnabled ? handoffChromeHtml(artifactId, handoffList, Number(currentVersion ?? 1)) : ""}
@@ -2454,6 +2463,8 @@ ${commentsDataScript(commentsList)}
 <script nonce="${nonce}">${escapeInlineScript(COMMENTS_SCRIPT)}</script>
 <script nonce="${nonce}">${escapeInlineScript(hostBridgeScript(artifactId))}</script>
 <script nonce="${nonce}">${escapeInlineScript(stateRelayScript(artifactId))}</script>
+<script nonce="${nonce}">${escapeInlineScript(annotationsRelayScript(artifactId))}</script>
+<script nonce="${nonce}">${HOST_CLIPBOARD_RELAY_SCRIPT}</script>
 <script nonce="${nonce}">${VISIBILITY_SCRIPT}</script>
 <script nonce="${nonce}">${escapeInlineScript(HOST_UI_SCRIPT)}</script>
 ${liveEnabled || handoffEnabled ? `<script nonce="${nonce}">${escapeInlineScript(DOCK_SCRIPT)}</script>` : ""}
@@ -4395,10 +4406,10 @@ ${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion,
     <div class="oa-error" id="oa-error" role="alert"></div>
   </form>
 </div>
-<iframe id="oa-frame" sandbox="allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox" title="${escapeHtml(title)}"></iframe>
+<iframe id="oa-frame" sandbox="allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write" title="${escapeHtml(title)}"></iframe>
 ${drawer}
 ${commentsDataScript(commentsList)}
-<script nonce="${nonce}">window.__oaViewedVersion=${Number(currentVersion ?? 1)};</script>
+<script nonce="${nonce}">window.__oaViewedVersion=${Number(currentVersion ?? 1)};window.__oaCanManage=${canManage};</script>
 <script nonce="${nonce}">${unlockScript}</script>
 <script nonce="${nonce}">${VERSION_SCRIPT}</script>
 <script nonce="${nonce}">${THEME_SCRIPT}</script>
@@ -4406,6 +4417,8 @@ ${commentsDataScript(commentsList)}
 <script nonce="${nonce}">${HEADER_SCRIPT}</script>
 <script nonce="${nonce}">${escapeInlineScript(COMMENTS_SCRIPT)}</script>
 <script nonce="${nonce}">${escapeInlineScript(hostBridgeScript(artifactId))}</script>
+<script nonce="${nonce}">${escapeInlineScript(annotationsRelayScript(artifactId))}</script>
+<script nonce="${nonce}">${HOST_CLIPBOARD_RELAY_SCRIPT}</script>
 <script nonce="${nonce}">${VISIBILITY_SCRIPT}</script>
 <script nonce="${nonce}">${escapeInlineScript(HOST_UI_SCRIPT)}</script>
 <script nonce="${nonce}">${KEY_CHIP_SCRIPT}</script>
@@ -4900,9 +4913,11 @@ ${headerHtml("🔑", "Private page", brand, branded, brandUrl)}
     <div class="oa-error" id="oa-error" role="alert"></div>
   </form>
 </div>
-<iframe id="oa-frame" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" title="Private page"></iframe>
+<iframe id="oa-frame" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write" title="Private page"></iframe>
 <script nonce="${nonce}">${keyScript}</script>
 <script nonce="${nonce}">${escapeInlineScript(stateRelayScript(artifactId))}</script>
+<script nonce="${nonce}">${escapeInlineScript(annotationsRelayScript(artifactId))}</script>
+<script nonce="${nonce}">${HOST_CLIPBOARD_RELAY_SCRIPT}</script>
 <script nonce="${nonce}">${KEY_FRAME_LINKS_SCRIPT}</script>
 <script nonce="${nonce}">${THEME_SCRIPT}</script>
 <script nonce="${nonce}">${LAYOUT_SCRIPT}</script>

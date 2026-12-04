@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { annotationsApi } from "./annotations-api";
 import {
   type AppContext,
   api,
@@ -130,6 +131,8 @@ export function createApp(
   app.route("/api", handoffApi);
   // Server-stored page state (oa.db). 404 unless the page opted in.
   app.route("/api", stateApi);
+  // Whole-document drawing strokes + quote/point comments.
+  app.route("/api", annotationsApi);
   app.route("/api", api);
 
   // The root opens the artifact list; the doc page lives at /docs.
