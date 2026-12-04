@@ -1,4 +1,3 @@
-import { buildTextAnchor, reAnchor } from "./anchor";
 import {
   annotationsRelayScript,
   FRAME_ANNOTATIONS_CSS,
@@ -296,7 +295,7 @@ img,video,canvas{max-width:100%}
 .oa-header-panel .oa-header-control-label,.oa-header-panel .oa-header-action-label{display:inline;color:var(--oa-muted);font-size:.75rem;font-weight:400}
 .oa-header-panel .oa-brand{width:100%;min-height:36px;padding:.375rem}
 .oa-header-panel [data-oa-header-secondary]{justify-content:flex-start;gap:.5rem;width:100%;height:36px;padding:0 .375rem}
-.oa-header-panel .oa-cm-toggle,.oa-header-panel #oa-theme-toggle{justify-content:flex-start;gap:.5rem;width:100%;height:36px;padding:0 .375rem}
+.oa-header-panel #oa-theme-toggle{justify-content:flex-start;gap:.5rem;width:100%;height:36px;padding:0 .375rem}
 }
 `;
 
@@ -328,12 +327,12 @@ const TOAST_CSS = `
    icon buttons. LAYOUT_SCRIPT measures the header's actual height into
    --oa-header-h, so a 44px toggle just grows the header a little on touch. */
 @media (pointer:coarse){
-  .oa-header #oa-theme-toggle,.oa-header-more,.oa-header .oa-cm-toggle,.oa-header [aria-keyshortcuts="h"]{width:44px;height:44px}
+  .oa-header #oa-theme-toggle,.oa-header-more,.oa-header [aria-keyshortcuts="h"]{width:44px;height:44px}
 }
 /* Phones (coarse + narrow): restore full-width panel rows at 44px height so
    the coarse-pointer square doesn't collapse the More panel layout. */
 @media (pointer:coarse) and (max-width:52rem){
-  .oa-header-panel .oa-cm-toggle,.oa-header-panel #oa-theme-toggle,.oa-header-panel [aria-keyshortcuts="h"],.oa-header-panel [data-oa-header-secondary]{width:100%;height:44px}
+  .oa-header-panel #oa-theme-toggle,.oa-header-panel [aria-keyshortcuts="h"],.oa-header-panel [data-oa-header-secondary]{width:100%;height:44px}
 }
 `;
 
@@ -350,161 +349,17 @@ const MARKDOWN_CSS = `
 .oa-md a{color:inherit}
 `;
 
-const COMMENTS_CSS = `
-.oa-cm-toggle{position:relative;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:1px solid transparent;background:transparent;color:var(--oa-muted);border-radius:6px;cursor:pointer;transition:color .15s,background .15s;flex-shrink:0}.oa-cm-toggle[aria-expanded="true"]{color:var(--oa-accent);background:color-mix(in oklab,var(--oa-accent),transparent 88%)}
-.oa-cm-toggle::before{content:"";position:absolute;inset:-6px}
-.oa-cm-toggle:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
-.oa-cm-toggle:active{transform:translateY(1px)}
-.oa-cm-toggle svg{display:block;width:16px;height:16px}
-.oa-cm-toggle .oa-cm-count{position:absolute;top:-4px;right:-4px;min-width:15px;height:15px;padding:0 3px;border-radius:999px;background:var(--oa-accent);color:var(--oa-accent-on);font-size:9px;font-weight:600;line-height:15px;text-align:center;display:none}
-.oa-cm-toggle[data-count] .oa-cm-count{display:block}
-.oa-cm-drawer{position:fixed;top:var(--oa-header-h);right:0;height:calc(100dvh - var(--oa-header-h));width:100%;max-width:23rem;transform:translateX(100%);transition:transform .18s ease;display:flex;flex-direction:column;background:var(--oa-bg);border-left:1px solid color-mix(in oklab,var(--oa-border),var(--oa-fg) 6%);z-index:2147483645;font-family:var(--oa-font);contain:layout style paint}
-.oa-cm-drawer[data-open]{transform:translateX(0)}
-@media (prefers-reduced-motion:reduce){.oa-cm-drawer{transition:none}}
-/* Right inset matches .oa-header padding (1rem) so the close control lines up
-   with the theme toggle above it, and the list card shares the same edge. */
-.oa-cm-drawer .oa-cm-head{display:flex;align-items:center;gap:.6rem;min-height:2.75rem;padding:.375rem 1rem;border-bottom:1px solid var(--oa-border);flex-shrink:0}
-.oa-cm-drawer .oa-cm-head h2{flex:1;display:flex;align-items:baseline;gap:.4rem;margin:0;font-size:.8rem;font-weight:600;letter-spacing:-.01em;color:var(--oa-fg)}
-.oa-cm-drawer .oa-cm-head-count{display:none;padding:.05rem .35rem;border-radius:4px;background:var(--oa-surface);color:var(--oa-fg);font-size:.72rem;font-weight:600;font-variant-numeric:tabular-nums}
-.oa-cm-drawer .oa-cm-head-count[data-count]{display:inline-block}
-.oa-cm-drawer .oa-cm-close{position:relative;width:28px;height:28px;flex-shrink:0;display:grid;place-items:center;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--oa-muted);font-size:.875rem;line-height:1;cursor:pointer;transition:color .15s,background .15s}
-.oa-cm-drawer .oa-cm-close:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
-.oa-cm-drawer .oa-cm-close:active{transform:translateY(1px)}
-@media (hover:hover) and (pointer:fine){.oa-cm-drawer .oa-cm-close:hover{color:var(--oa-fg);background:color-mix(in oklab,var(--oa-fg),transparent 90%)}}
-/* Filter — done comments are hidden under "Open" by default, so this dropdown
-   is the way back to them. The trigger shares the close button's chrome and
-   sits beside it. */
-.oa-cm-filter{position:relative;flex-shrink:0;display:flex}
-.oa-cm-filter-btn{position:relative;width:28px;height:28px;flex-shrink:0;display:grid;place-items:center;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--oa-muted);cursor:pointer;transition:color .15s,background .15s}
-.oa-cm-filter-btn svg{width:14px;height:14px;display:block}
-.oa-cm-filter-btn:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
-.oa-cm-filter-btn:active{transform:translateY(1px)}
-@media (hover:hover) and (pointer:fine){.oa-cm-filter-btn:hover{color:var(--oa-fg);background:color-mix(in oklab,var(--oa-fg),transparent 90%)}}
-.oa-cm-filter-menu{top:calc(100% + 4px)}
-.oa-cm-filter-menu button[aria-checked="true"]{background:var(--oa-surface);color:var(--oa-fg);font-weight:600}
-/* Card list — each comment is a rounded surface card (reference UI). */
-.oa-cm-list{flex:1;min-height:0;overflow-y:auto;margin:.55rem .75rem .75rem;padding:0;border:0;background:transparent;display:flex;flex-direction:column;gap:.5rem;content-visibility:auto;contain-intrinsic-size:auto 500px}
-.oa-cm-empty{color:var(--oa-muted);font-size:.85rem;text-align:center;margin:2rem 1rem}
-.oa-cm-item{position:relative;display:flex;gap:.65rem;align-items:flex-start;padding:.7rem .75rem;border-radius:8px;border:1px solid color-mix(in oklab,var(--oa-border),var(--oa-fg) 4%);background:var(--oa-surface);transition:border-color .12s,background .12s}
-@media (hover:hover) and (pointer:fine){.oa-cm-item:hover{background:color-mix(in oklab,var(--oa-fg),transparent 94%)}}
-.oa-cm-avatar{flex-shrink:0;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:color-mix(in oklab,var(--oa-fg),transparent 90%);color:var(--oa-fg);font-size:.75rem;font-weight:600;line-height:1;text-transform:uppercase;user-select:none}
-.oa-cm-stack{flex:1;min-width:0;display:flex;flex-direction:column;gap:.2rem}
-.oa-cm-top{display:flex;gap:.4rem;align-items:flex-start}
-.oa-cm-title{flex:1;min-width:0;font-size:.875rem;font-weight:600;line-height:1.35;letter-spacing:-.01em;color:var(--oa-fg);white-space:pre-wrap;word-break:break-word}
-.oa-cm-byline{font-size:.72rem;line-height:1.4;color:var(--oa-muted)}
-.oa-cm-byline .oa-cm-author{font-weight:500;color:var(--oa-muted)}
-.oa-cm-byline .oa-cm-anon{font-weight:500;color:var(--oa-muted)}
-.oa-cm-tag,.oa-cm-detached{font-size:.72rem;font-weight:500;color:var(--oa-muted)}
-.oa-cm-detached{font-style:italic}
-.oa-cm-item[data-done] .oa-cm-title{color:var(--oa-muted);text-decoration:line-through;text-decoration-thickness:1px}
-.oa-cm-item[data-done] .oa-cm-avatar{opacity:.65}
-/* Trail: more ··· then done ○✓. Same 24px hit target; appear on card hover. */
-.oa-cm-trail{display:inline-flex;align-items:center;gap:.15rem;flex-shrink:0;margin-top:-.15rem}
-.oa-cm-actions{position:relative;flex-shrink:0}
-.oa-cm-more,.oa-cm-done{box-sizing:border-box;width:24px;height:24px;padding:0;flex-shrink:0;display:grid;place-items:center;border:0;border-radius:6px;cursor:pointer;color:var(--oa-muted);background:transparent;transition:opacity .12s,background .12s,color .12s,box-shadow .12s}
-/* display:grid above outranks the UA [hidden] rule, so restate it: without a
-   delete token the more control has an empty menu and must not render. */
-.oa-cm-more[hidden],.oa-cm-done[hidden]{display:none}
-.oa-cm-more svg{width:14px;height:14px;display:block}
-.oa-cm-done svg{width:13px;height:13px;display:block}
-/* Why a refused resolve/delete bounced back — the drawer's only error surface. */
-.oa-cm-drawer-err{flex-shrink:0;margin:.5rem 1rem 0;padding:.4rem .6rem;border:1px solid color-mix(in oklab,var(--oa-danger),transparent 60%);border-radius:6px;background:color-mix(in oklab,var(--oa-danger),transparent 92%);color:var(--oa-danger);font-size:.75rem;line-height:1.4}
-.oa-cm-drawer-err[hidden]{display:none}
-.oa-cm-done[aria-pressed="true"]{color:var(--oa-accent)}
-.oa-cm-done[aria-pressed="true"] svg circle{fill:var(--oa-accent)}
-.oa-cm-done[aria-pressed="true"] svg path{stroke:var(--oa-accent-on)}
-.oa-cm-more:focus-visible,.oa-cm-done:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
-/* Fine pointer: hide until card hover / focus / open menu; shared hover wash. */
-@media (hover:hover) and (pointer:fine){
-  .oa-cm-more,.oa-cm-done{opacity:0}
-  .oa-cm-item:hover .oa-cm-more,.oa-cm-item:hover .oa-cm-done,
-  .oa-cm-item:focus-within .oa-cm-more,.oa-cm-item:focus-within .oa-cm-done,
-  .oa-cm-more[aria-expanded="true"],.oa-cm-more:focus-visible,.oa-cm-done:focus-visible,
-  .oa-cm-done[aria-pressed="true"]{opacity:1}
-  .oa-cm-more:hover,.oa-cm-done:hover{background:color-mix(in oklab,var(--oa-fg),transparent 92%);color:var(--oa-fg)}
-  .oa-cm-done[aria-pressed="true"]:hover{color:var(--oa-accent)}
-}
-.oa-cm-menu{position:absolute;top:100%;right:0;z-index:2;min-width:7.5rem;padding:.25rem;border:1px solid var(--oa-border);border-radius:6px;background:var(--oa-bg);box-shadow:0 4px 12px -2px color-mix(in oklab,var(--oa-fg),transparent 78%)}
-.oa-cm-menu[hidden]{display:none}
-.oa-cm-menu button{display:block;width:100%;text-align:left;padding:.375rem .5rem;border:0;border-radius:4px;background:none;color:var(--oa-fg);font:inherit;font-size:.8rem;cursor:pointer}
-.oa-cm-menu button:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
-@media (hover:hover) and (pointer:fine){.oa-cm-menu button:hover{background:color-mix(in oklab,var(--oa-fg),transparent 94%)}}
-.oa-cm-menu .oa-cm-del{color:var(--oa-danger)}
-@media (hover:hover) and (pointer:fine){.oa-header .oa-cm-toggle:hover{color:var(--oa-fg);background:color-mix(in oklab,var(--oa-fg),transparent 90%)}}
-@media (max-width:30rem){.oa-cm-drawer{max-width:100%}}
-/* Anchored-comment chrome (task 011): the "add comment" tool, the compose
-   popover, delete controls, and the focused-thread state. Tokens only, both
-   themes, visible focus rings, no decorative motion. */
-.oa-cm-tool{position:relative;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:1px solid transparent;background:transparent;color:var(--oa-muted);border-radius:6px;cursor:pointer;transition:color .15s,background .15s;flex-shrink:0}
-.oa-cm-tool:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
-.oa-cm-tool svg{display:block;width:16px;height:16px}
-.oa-cm-tool[aria-pressed="true"]{color:var(--oa-accent);background:color-mix(in oklab,var(--oa-accent),transparent 88%)}
-.oa-cm-tool:active{transform:translateY(1px)}
-@media (hover:hover) and (pointer:fine){.oa-cm-tool:hover{color:var(--oa-fg);background:color-mix(in oklab,var(--oa-fg),transparent 90%)}}
-/* Compose: a single rounded pill — "Add a comment" + a circular send button
-   (muted until there is text, then accent) — floating over the artifact. The
-   name is a small quiet pill shown only the first time, before one is saved. */
-.oa-cm-compose{position:fixed;z-index:2147483646;width:min(22rem,calc(100vw - 1rem));display:flex;flex-direction:column;gap:.4rem;font-family:var(--oa-font)}
-.oa-cm-compose[hidden]{display:none}
-.oa-cm-compose ::placeholder{color:var(--oa-muted);opacity:1}
-/* The name pill and the input row are the same object at two sizes: identical
-   surface, border, and pill radius, no shadow — the border carries the edge. */
-.oa-cm-name,.oa-cm-row{background:var(--oa-bg);border:1px solid color-mix(in oklab,var(--oa-border),var(--oa-fg) 6%);border-radius:999px;box-shadow:0 4px 16px -4px color-mix(in oklab,var(--oa-fg),transparent 75%)}
-.oa-cm-name{align-self:flex-start;max-width:70%;padding:.32rem .7rem;color:var(--oa-fg);font-family:var(--oa-font);font-size:.78rem}
-.oa-cm-name[hidden]{display:none}
-/* One focus treatment for both pills: whichever holds focus takes the accent
-   border. Not the full focus ring — compose autofocuses the textarea, so a ring
-   would fire on every open; the send button keeps its ring for keyboard users. */
-.oa-cm-name:focus-within,.oa-cm-row:focus-within{outline:none;border-color:var(--oa-accent)}
-/* No :focus-within darkening: compose autofocuses the textarea, so it would
-   render the row permanently darker than the name pill. The caret marks focus;
-   the send button and name keep their own rings. */
-.oa-cm-row{display:flex;align-items:center;gap:.35rem;padding:.25rem .25rem .25rem .95rem}
-.oa-cm-body{flex:1;min-width:0;border:0;background:none;resize:none;color:var(--oa-fg);font-family:var(--oa-font);font-size:.9rem;line-height:1.45;padding:.5rem 0;max-height:8rem;overflow-y:auto}
-.oa-cm-body:focus{outline:none}
-.oa-cm-send{flex-shrink:0;width:32px;height:32px;border-radius:50%;border:0;display:grid;place-items:center;background:color-mix(in oklab,var(--oa-fg),var(--oa-bg) 80%);color:var(--oa-muted);cursor:default;transition:background .13s,color .13s,transform .1s}
-.oa-cm-send svg{width:16px;height:16px}
-.oa-cm-send[data-ready]{background:var(--oa-accent);color:var(--oa-accent-on);cursor:pointer}
-.oa-cm-send:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
-.oa-cm-send[data-ready]:active{transform:scale(.93)}
-@media (hover:hover) and (pointer:fine){.oa-cm-send[data-ready]:hover{background:color-mix(in oklab,var(--oa-accent),var(--oa-fg) 12%)}}
-@media (prefers-reduced-motion:no-preference){.oa-cm-compose{transition:opacity .13s ease-out,transform .13s ease-out,display .13s allow-discrete}.oa-cm-compose[hidden]{opacity:0;transform:translateY(-4px) scale(.985)}@starting-style{.oa-cm-compose:not([hidden]){opacity:0;transform:translateY(-4px) scale(.985)}}}
-.oa-cm-item[data-focus]{border-color:color-mix(in oklab,var(--oa-accent),transparent 55%);box-shadow:0 0 0 1px color-mix(in oklab,var(--oa-accent),transparent 70%)}
-.oa-cm-err{display:none;margin:0 .25rem;padding:0 .2rem;color:var(--oa-danger);font-size:.75rem;font-weight:500}
-.oa-cm-err:not([hidden]){display:block}
-`;
-
 const SUN_SVG =
   '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M12 18C8.68629 18 6 15.3137 6 12C6 8.68629 8.68629 6 12 6C15.3137 6 18 8.68629 18 12C18 15.3137 15.3137 18 12 18ZM12 16C14.2091 16 16 14.2091 16 12C16 9.79086 14.2091 8 12 8C9.79086 8 8 9.79086 8 12C8 14.2091 9.79086 16 12 16ZM11 1H13V4H11V1ZM11 20H13V23H11V20ZM3.51472 4.92893L4.92893 3.51472L7.05025 5.63604L5.63604 7.05025L3.51472 4.92893ZM16.9497 18.364L18.364 16.9497L20.4853 19.0711L19.0711 20.4853L16.9497 18.364ZM19.0711 3.51472L20.4853 4.92893L18.364 7.05025L16.9497 5.63604L19.0711 3.51472ZM5.63604 16.9497L7.05025 18.364L4.92893 20.4853L3.51472 19.0711L5.63604 16.9497ZM23 11V13H20V11H23ZM4 11V13H1V11H4Z"/></svg>';
 const MOON_SVG =
   '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M10 7C10 10.866 13.134 14 17 14C18.9584 14 20.729 13.1957 21.9995 11.8995C22 11.933 22 11.9665 22 12C22 17.5228 17.5228 22 12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C12.0335 2 12.067 2 12.1005 2.00049C10.8043 3.27098 10 5.04157 10 7ZM4 12C4 16.4183 7.58172 20 12 20C15.0583 20 17.7158 18.2839 19.062 15.7621C18.3945 15.9187 17.7035 16 17 16C12.0294 16 8 11.9706 8 7C8 6.29648 8.08133 5.60547 8.2379 4.938C5.71611 6.28423 4 8.9417 4 12Z"/></svg>';
 
-const COMMENT_SVG =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
-// The "add a comment" tool icon: Figma's comment-marker silhouette — a rounded
-// bubble whose tail points to the bottom-left, the same shape as the pins it
-// drops on the canvas, so the tool visibly IS the marker it places. Outline in
-// the toolbar, filled once placed (cursor + pin) — Figma's own convention. Its
-// teardrop reads distinctly from the drawer toggle's rectangular chat bubble.
-const COMMENT_ADD_SVG =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M4 18V10a8 8 0 0 1 8-8 8 8 0 0 1 8 8 8 8 0 0 1-8 8H4z"/></svg>';
-// Done toggle: checkmark inside the circle (visible when aria-pressed).
-// Circle-check "done" control. The circle lives in the icon, not on the button,
-// so the button chrome stays identical to the three-dot control beside it.
-const DONE_CHECK_SVG =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9"/><path d="M8.4 12.3l2.4 2.4 4.8-5.1"/></svg>';
-// Horizontal three-dot "more" control (reference card UI).
+// Horizontal three-dot "more" control.
 const MORE_DOTS_SVG =
   '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>';
 // Back arrow for the "Pages" link to the directory.
 const BACK_SVG =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M15 18l-6-6 6-6"/></svg>';
-// Filter control in the drawer head (sits left of the close button).
-const FILTER_SVG =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M4 6h16M7 12h10M10 18h4"/></svg>';
-// The compose send button's up-arrow (post the comment).
-const SEND_ARROW_SVG =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M12 19V6M6 12l6-6 6 6"/></svg>';
 const BRAND_SVG =
   '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M20.0833 15.1999L21.2854 15.9212C21.5221 16.0633 21.5989 16.3704 21.4569 16.6072C21.4146 16.6776 21.3557 16.7365 21.2854 16.7787L12.5144 22.0412C12.1977 22.2313 11.8021 22.2313 11.4854 22.0412L2.71451 16.7787C2.47772 16.6366 2.40093 16.3295 2.54301 16.0927C2.58523 16.0223 2.64413 15.9634 2.71451 15.9212L3.9166 15.1999L11.9999 20.0499L20.0833 15.1999ZM20.0833 10.4999L21.2854 11.2212C21.5221 11.3633 21.5989 11.6704 21.4569 11.9072C21.4146 11.9776 21.3557 12.0365 21.2854 12.0787L11.9999 17.6499L2.71451 12.0787C2.47772 11.9366 2.40093 11.6295 2.54301 11.3927C2.58523 11.3223 2.64413 11.2634 2.71451 11.2212L3.9166 10.4999L11.9999 15.3499L20.0833 10.4999ZM12.5144 1.30864L21.2854 6.5712C21.5221 6.71327 21.5989 7.0204 21.4569 7.25719C21.4146 7.32757 21.3557 7.38647 21.2854 7.42869L11.9999 12.9999L2.71451 7.42869C2.47772 7.28662 2.40093 6.97949 2.54301 6.7427C2.58523 6.67232 2.64413 6.61343 2.71451 6.5712L11.4854 1.30864C11.8021 1.11864 12.1977 1.11864 12.5144 1.30864ZM11.9999 3.33233L5.88723 6.99995L11.9999 10.6676L18.1126 6.99995L11.9999 3.33233Z"/></svg>';
 // Live editor toggle: a crosshair — the same "pick an element" glyph as
@@ -563,12 +418,6 @@ function visibilityPickerHtml(visibility: Visibility): string {
   return `<label class="oa-visibility" for="oa-visibility-select"><span class="oa-header-control-label" aria-hidden="true">Visibility</span><select id="oa-visibility-select" class="oa-visibility-select" aria-label="Artifact visibility">${options}</select></label>`;
 }
 
-// The badge counts what the drawer's default view shows (open comments), so a
-// fully-done thread never renders a count over a "No open comments." list.
-function openCommentsCount(comments: CommentMeta[]): number {
-  return comments.filter((c) => !c.done).length;
-}
-
 function headerHtml(
   favicon: string,
   title: string,
@@ -578,8 +427,6 @@ function headerHtml(
   versions?: VersionMeta[],
   currentVersion?: number,
   url?: string,
-  artifactId?: string,
-  commentsCount = 0,
   canManage = false,
   visibility: Visibility = "public",
   liveEnabled = false,
@@ -593,12 +440,6 @@ function headerHtml(
   const href = branded ? "/" : brandUrl;
   const chip = href
     ? `<a class="oa-brand" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" title="Made with ${escapeHtml(brand.name)}">${BRAND_SVG}<span class="oa-brand-text">${escapeHtml(brand.name)}</span></a>`
-    : "";
-  // The comments toggle is part of the service header. Rendered only when an
-  // artifact id is available (the public 404/version pages have none). The
-  // count badge reflects the serve-time-inlined thread.
-  const comments = artifactId
-    ? `<button class="oa-cm-toggle" type="button" aria-label="Open comments" aria-expanded="false" aria-controls="oa-cm-drawer" aria-keyshortcuts="c" title="Comments (C)"${commentsCount > 0 ? ` data-count="${commentsCount}"` : ""}><span aria-hidden="true">${COMMENT_SVG}</span><span class="oa-cm-count" aria-hidden="true">${commentsCount}</span><span class="oa-header-action-label">Comments</span></button>`
     : "";
   const theme = `<button id="oa-theme-toggle" type="button" aria-label="Toggle theme" aria-keyshortcuts="t" title="Toggle theme (T)"><span class="oa-header-action-label">Theme</span></button>`;
   const picker =
@@ -614,24 +455,14 @@ function headerHtml(
     liveEnabled && canManage
       ? `<button class="oa-live-toggle" type="button" data-oa-header-secondary aria-label="Open live editor" aria-expanded="false" aria-controls="oa-live-root" aria-keyshortcuts="l" title="Live editor (L)"><span aria-hidden="true">${LIVE_SVG}</span><span class="oa-header-action-label">Live</span><span class="oa-live-connection" data-live-connection hidden>Connected</span></button>`
       : "";
-  // The Handoff toggle opens the record/play dock. Record is owner-only
-  // (write-gated server-side); Play is open to any viewer. The button is shown
-  // to owners (Record + Play) and to viewers who have a handoff to Play — but
-  // since a non-owner can't Record and the only owner-action is Record, hide
-  // the toggle entirely for non-owners and surface Play through the inlined
-  // handoff list when one exists. Simpler: gate on canManage, and render a
-  // Play-only affordance for non-owners when a handoff is inlined.
   const handoff =
     handoffEnabled && canManage
       ? `<button class="oa-handoff-toggle" type="button" data-oa-header-secondary aria-label="Open handoff recording" aria-expanded="false" aria-controls="oa-handoff-root" aria-keyshortcuts="h" title="Handoff recording (H)"><span aria-hidden="true">${HANDOFF_SVG}</span><span class="oa-header-action-label">Handoff</span></button>`
       : "";
-  // Keep the service controls together, then place the account slot before
-  // branding so the brand stays at the panel's far right edge.
+  // Keep the service controls together, then place branding at the panel's far right edge.
   const secondaryControls = `${picker}${share}${live}${handoff}`;
-  const hasPanelControls = `${secondaryControls}${comments}${theme}${chip}`;
+  const hasPanelControls = `${secondaryControls}${theme}${chip}`;
   const moreHidden = hasPanelControls ? "" : " hidden";
-  // The title leads from the left; the right-side trail keeps handoff before
-  // comments and theme, then the account slot and brand at the far edge.
   const header = `<header class="oa-header">
   <div class="oa-header-title-group">
     ${directoryLink ? `<a class="oa-header-back" href="/a/" title="All pages">${BACK_SVG}<span>Pages</span></a>` : ""}
@@ -641,58 +472,12 @@ function headerHtml(
     <button id="oa-header-more" class="oa-header-more" type="button" aria-label="More artifact controls" aria-expanded="false" aria-controls="oa-header-panel"${moreHidden}>${MORE_DOTS_SVG}</button>
     <div id="oa-header-panel" class="oa-header-panel" role="group" aria-label="Artifact controls">
       ${secondaryControls}
-      ${comments}
       ${theme}
       ${chip}
     </div>
   </div>
 </header>`;
   return header;
-}
-
-// The comments drawer is surrounding-chrome rendered into the same sandboxed
-// document as the artifact body. Runtime fetch is impossible under the strict
-// viewer CSP (connect-src 'none'), so the thread is inlined at serve time —
-// the same pattern the version picker uses. Future viewers see the persisted
-// thread on load. Live (no-reload) fan-out is Phase 2 (Durable Object) and
-// would require splitting the viewer into an outer host page + sandboxed
-// iframe so the outer page can hold a WebSocket without widening the iframe's
-// CSP. The iframe may already postMessage out (sandbox allow-scripts); a
-// future live channel would bridge through here.
-function commentsDrawerHtml(
-  artifactId: string,
-  comments: CommentMeta[],
-): string {
-  const items = comments.length
-    ? comments
-        .map((c) => {
-          const done = c.done ? ' data-done=""' : "";
-          const pressed = c.done ? "true" : "false";
-          const initial = c.author ? escapeHtml([...c.author][0] ?? "?") : "?";
-          const who = c.author
-            ? `<span class="oa-cm-author">${escapeHtml(c.author)}</span>`
-            : '<span class="oa-cm-anon">anonymous</span>';
-          return `<div class="oa-cm-item"${done} data-id="${escapeHtml(c.id)}"><div class="oa-cm-avatar" aria-hidden="true">${initial}</div><div class="oa-cm-stack"><div class="oa-cm-top"><div class="oa-cm-title">${escapeHtml(c.body)}</div><span class="oa-cm-trail"><button class="oa-cm-more" type="button" aria-label="More actions" aria-expanded="false" aria-haspopup="menu" hidden>${MORE_DOTS_SVG}</button><button class="oa-cm-done" type="button" aria-pressed="${pressed}" aria-label="${c.done ? "Mark not done" : "Mark done"}">${DONE_CHECK_SVG}</button></span></div><div class="oa-cm-byline">${who} · <span class="oa-cm-time">${escapeHtml(c.createdAt)}</span></div></div></div>`;
-        })
-        .join("")
-    : '<p class="oa-cm-empty">No comments yet. Click on the artifact to leave a comment, or type below.</p>';
-  const count = openCommentsCount(comments);
-  return `<aside class="oa-cm-drawer" id="oa-cm-drawer" aria-label="Comments" aria-hidden="true" data-artifact-id="${escapeHtml(artifactId)}">
-  <div class="oa-cm-head">
-    <h2>Comments<span class="oa-cm-head-count" id="oa-cm-head-count"${count > 0 ? ` data-count="${count}"` : ""}>${count}</span></h2>
-    <div class="oa-cm-filter" id="oa-cm-filter">
-      <button class="oa-cm-filter-btn" type="button" aria-label="Filter comments" aria-haspopup="menu" aria-expanded="false">${FILTER_SVG}</button>
-      <div class="oa-cm-menu oa-cm-filter-menu" role="menu" hidden>
-        <button type="button" role="menuitemradio" data-filter="open" aria-checked="true">Open</button>
-        <button type="button" role="menuitemradio" data-filter="done" aria-checked="false">Done</button>
-        <button type="button" role="menuitemradio" data-filter="all" aria-checked="false">All</button>
-      </div>
-    </div>
-    <button class="oa-cm-close" type="button" aria-label="Close comments" aria-controls="oa-cm-drawer">&times;</button>
-  </div>
-  <div class="oa-cm-drawer-err" id="oa-cm-drawer-err" role="alert" hidden></div>
-  <div class="oa-cm-list" id="oa-cm-list">${items}</div>
-</aside>`;
 }
 
 const TOAST_SCRIPT = `
@@ -1155,7 +940,7 @@ document.getElementById("oa-content").innerHTML=marked.parse(${jsonForInlineScri
 <head>
 <meta charset="utf-8">
 ${cspMeta}<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>${FRAME_RESET_CSS}${format === "markdown" ? MARKDOWN_CSS : ""}${FRAME_SHELL_CSS}${FRAME_ANCHOR_CSS}${FRAME_TEXT_CSS}${FRAME_ANNOTATIONS_CSS}</style>
+<style>${FRAME_RESET_CSS}${format === "markdown" ? MARKDOWN_CSS : ""}${FRAME_SHELL_CSS}${FRAME_ANNOTATIONS_CSS}</style>
 <script nonce="${nonce}">${FRAME_DB_SCRIPT}</script>
 <script nonce="${nonce}">${FRAME_CLIPBOARD_SCRIPT}</script>
 </head>
@@ -1165,8 +950,6 @@ ${body}
 <script nonce="${nonce}">${FRAME_SHELL_SCRIPT}</script>
 <script nonce="${nonce}">${FRAME_BRIDGE_SCRIPT}</script>
 <script nonce="${nonce}">${FRAME_LINK_SCRIPT}</script>
-<script nonce="${nonce}">${FRAME_ANCHOR_SCRIPT}</script>
-<script nonce="${nonce}">${FRAME_TEXT_SCRIPT}</script>
 <script nonce="${nonce}">${FRAME_ANNOTATIONS_SCRIPT}</script>
 <script nonce="${nonce}">${FRAME_LIVE_PICKER_SCRIPT}</script>
 ${handoffEnabled ? `<script nonce="${nonce}">${FRAME_HANDOFF_RECORD_SCRIPT}</script>` : ""}
@@ -1534,15 +1317,6 @@ const DOCK_SCRIPT = `
   function open(name){
     var d=docks[name]; if(!d)return false;
     if(active===name)return true;
-    // Close the comments drawer if it is open — docks and comments are
-    // mutually exclusive, like Live and Handoff.
-    var cmDrawer=document.getElementById('oa-cm-drawer');
-    if(cmDrawer&&cmDrawer.hasAttribute('data-open')){
-      var cmToggle=document.querySelector('.oa-cm-toggle');
-      cmDrawer.removeAttribute('data-open');
-      cmDrawer.setAttribute('aria-hidden','true');
-      if(cmToggle)cmToggle.setAttribute('aria-expanded','false');
-    }
     if(active){ var o=docks[active]; if(o&&!o.close()){ refuse(o); return false; } }
     d.open(); active=name; return true;
   }
@@ -1581,7 +1355,6 @@ const DOCK_SCRIPT = `
       }
       return;
     }
-    if(document.querySelector('.oa-cm-drawer[data-open], #oa-cm-compose:not([hidden]), .oa-cm-menu:not([hidden])'))return;
     close(active);
   }, true);
 })();
@@ -1733,8 +1506,7 @@ const LIVE_SCRIPT = `
   if(liveToggle){
     liveToggle.addEventListener('click', function(){
       if(root.hidden&&agentOnline===false&&!guideAutoShown){ guideAutoShown=true; showGuide(); }else hideGuide();
-      // Toggle (open/close) through the dock manager, like the comments toggle
-      // (.oa-cm-toggle) opens/closes its drawer. The manager enforces mutual
+      // Toggle (open/close) through the dock manager. The manager enforces mutual
       // exclusion with Handoff and toasts when Handoff refuses to yield
       // (mid-recording/playback). Fallback toggles directly if the manager is
       // absent.
@@ -2418,9 +2190,7 @@ export function hostShell(options: HostShellOptions): string {
     number = null,
   } = options;
   const ogDescription = description || title;
-  const commentsList = options.comments ?? [];
   const handoffList = options.handoffs ?? [];
-  const drawer = commentsDrawerHtml(artifactId, commentsList);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -2443,30 +2213,27 @@ export function hostShell(options: HostShellOptions): string {
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(ogDescription)}">
 <meta name="twitter:image" content="${escapeHtml(ogImage)}">
-<style>${RESET_CSS}${TOAST_CSS}${COMMENTS_CSS}${liveEnabled || handoffEnabled ? DOCK_CSS : ""}${liveEnabled ? LIVE_CSS : ""}${handoffEnabled ? HANDOFF_CSS : ""}${HOST_FRAME_CSS}</style>
+<style>${RESET_CSS}${TOAST_CSS}${liveEnabled || handoffEnabled ? DOCK_CSS : ""}${liveEnabled ? LIVE_CSS : ""}${handoffEnabled ? HANDOFF_CSS : ""}${HOST_FRAME_CSS}</style>
 </head>
 <body>
 <div class="oa-toast-container" id="oa-toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
-${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, artifactId, openCommentsCount(commentsList), canManage, visibility, liveEnabled, handoffEnabled, true, number)}
+${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, canManage, visibility, liveEnabled, handoffEnabled, true, number)}
 <div class="oa-loading" id="oa-loading" aria-label="Loading artifact" role="status"><div class="oa-loading-spin"></div></div>
 <iframe id="oa-frame" src="${escapeHtml(frameSrc)}" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write" title="${escapeHtml(title)}" fetchpriority="high"></iframe>
-${drawer}
 ${liveEnabled ? liveChromeHtml(liveWsUrl ?? "", artifactId, canManage) : ""}
 ${handoffEnabled ? handoffChromeHtml(artifactId, handoffList, Number(currentVersion ?? 1)) : ""}
-${commentsDataScript(commentsList)}
 <script nonce="${nonce}">window.__oaViewedVersion=${Number(currentVersion ?? 1)};window.__oaCanManage=${canManage};</script>
 <script nonce="${nonce}">${TOAST_SCRIPT}</script>
 <script nonce="${nonce}">${VERSION_SCRIPT}</script>
 <script nonce="${nonce}">${THEME_SCRIPT}</script>
 <script nonce="${nonce}">${LAYOUT_SCRIPT}</script>
 <script nonce="${nonce}">${HEADER_SCRIPT}</script>
-<script nonce="${nonce}">${escapeInlineScript(COMMENTS_SCRIPT)}</script>
 <script nonce="${nonce}">${escapeInlineScript(hostBridgeScript(artifactId))}</script>
 <script nonce="${nonce}">${escapeInlineScript(stateRelayScript(artifactId))}</script>
 <script nonce="${nonce}">${escapeInlineScript(annotationsRelayScript(artifactId))}</script>
 <script nonce="${nonce}">${HOST_CLIPBOARD_RELAY_SCRIPT}</script>
 <script nonce="${nonce}">${VISIBILITY_SCRIPT}</script>
-<script nonce="${nonce}">${escapeInlineScript(HOST_UI_SCRIPT)}</script>
+<script nonce="${nonce}">${escapeInlineScript(HOST_SHORTCUTS_SCRIPT)}</script>
 ${liveEnabled || handoffEnabled ? `<script nonce="${nonce}">${escapeInlineScript(DOCK_SCRIPT)}</script>` : ""}
 ${liveEnabled ? `<script nonce="${nonce}">${escapeInlineScript(LIVE_SCRIPT)}</script>` : ""}
 ${handoffEnabled ? `<script nonce="${nonce}">${escapeInlineScript(handoffScript(HANDOFF_SVGS))}</script>` : ""}
@@ -2476,67 +2243,17 @@ ${handoffEnabled ? `<script nonce="${nonce}">${escapeInlineScript(handoffScript(
 `;
 }
 
-const COMMENTS_SCRIPT = `
-(function(){
-  var toggle=document.querySelector('.oa-cm-toggle');
-  var drawer=document.getElementById('oa-cm-drawer');
-  if(!toggle||!drawer)return;
-  var closeBtn=drawer.querySelector('.oa-cm-close');
-  var transitioning=false;
-  function open(){
-    if(transitioning)return;
-    transitioning=true;
-    drawer.setAttribute('data-open','');
-    drawer.setAttribute('aria-hidden','false');
-    toggle.setAttribute('aria-expanded','true');
-    setTimeout(function(){transitioning=false},180);
-  }
-  function shut(){
-    if(transitioning)return;
-    transitioning=true;
-    drawer.removeAttribute('data-open');
-    drawer.setAttribute('aria-hidden','true');
-    toggle.setAttribute('aria-expanded','false');
-    setTimeout(function(){transitioning=false},180);
-  }
-  toggle.addEventListener('click',function(){
-    if(drawer.hasAttribute('data-open')){shut();return;}
-    // Close the active dock (Live/Handoff) when opening comments — mutual
-    // exclusion in the other direction.
-    if(window.__oaDock&&window.__oaDock.getActive())window.__oaDock.close(window.__oaDock.getActive());
-    open();
-  });
-  if(closeBtn)closeBtn.addEventListener('click',shut);
-  document.addEventListener('keydown',function(e){
-    if(e.key==='Escape'&&drawer.hasAttribute('data-open')){
-      var textarea=drawer.querySelector('textarea');
-      if(textarea&&textarea.value&&textarea.value.trim().length>0)return;
-      shut();
-    }
-  });
-})();
-`;
-
 // The host↔frame bridge. The artifact frame is air-gapped (connect-src 'none'),
-// so it can never fetch. It does not ask the host to fetch on its behalf either:
-// the frame's whole vocabulary is a fixed set of oa:* messages carrying anchors
-// and marker events, and every request URL is built by the host from its own
-// serve-time id. There is no relay to turn into an open proxy — the frame cannot
-// supply a URL, method, host, or comment id used in a path. Messages are
-// authenticated by window identity (event.source), not origin, because a
-// sandboxed opaque-origin frame reports origin "null".
+// so it can never fetch. Messages are authenticated by window identity
+// (event.source), not origin, because a sandboxed opaque-origin frame reports
+// origin "null".
 
-// Frame side: announce readiness, then apply host commands. The frame never
-// initiates network I/O; it only relays anchor intents out and renders what the
-// host sends back. Marker rendering (pins/highlights) is attached by the
-// canvas/text anchoring layers via window.__oaRenderMarkers; the bridge just
-// stores the latest list and calls the hook if present.
+// Frame side: announce readiness and apply host theme/config commands.
 const FRAME_BRIDGE_SCRIPT = `
 (function(){
   var root=document.documentElement;
   function send(msg){if(window.parent&&window.parent!==window)window.parent.postMessage(msg,"*")}
   window.__oaSend=send;
-  window.__oaComments=[];
   window.addEventListener("message",function(e){
     if(e.source!==window.parent)return;
     var msg=e.data;
@@ -2544,27 +2261,12 @@ const FRAME_BRIDGE_SCRIPT = `
     if(msg.type==="oa:theme"){
       if(msg.theme==="light"||msg.theme==="dark")root.setAttribute("data-theme",msg.theme);
     }else if(msg.type==="oa:config"){
-      // Encrypted artifacts reject text anchors server-side (REQ-017); the
-      // frame must not offer the selection→Comment chip for them.
       window.__oaEncrypted=!!msg.encrypted;
-    }else if(msg.type==="oa:arm"){
-      window.__oaArmed=msg.mode||null;
-      if(typeof window.__oaOnArm==="function")window.__oaOnArm(window.__oaArmed);
-    }else if(msg.type==="oa:comments"){
-      window.__oaComments=Array.isArray(msg.list)?msg.list:[];
-      window.__oaViewedVersion=typeof msg.viewedVersion==="number"?msg.viewedVersion:1;
-      if(typeof window.__oaRenderMarkers==="function")window.__oaRenderMarkers(window.__oaComments);
+      if(typeof msg.viewedVersion==="number")window.__oaViewedVersion=msg.viewedVersion;
     }
   });
-  // Mode is a runtime property of the artifact content (a canvas has a
-  // transformed .oa-plane), so the frame detects it and reports it: the host
-  // hides the drawer toggle on a canvas (comments live as pins at their point,
-  // Figma-style) and keeps it on a document (comments list in the drawer,
-  // Notion-style). The armed comment cursor is canvas-only — on a document the
-  // native text caret must stay so a selection can be made.
   var pl=document.querySelector('.oa-plane');
   window.__oaMode=(pl&&getComputedStyle(pl).transform!=='none')?'canvas':'text';
-  window.__oaOnArm=function(armed){root.classList.toggle('oa-cm-arming',!!armed&&window.__oaMode==='canvas')};
   send({type:"oa:ready",mode:window.__oaMode});
 })();
 `;
@@ -3243,19 +2945,6 @@ export const FRAME_HANDOFF_PLAY_SCRIPT = `
 })();
 `;
 
-// Canvas comment pin: a passive freeform child of the transformed plane. The
-// plane's own translate/scale pans and zooms it on the GPU for free; the pin's
-// own scale(1/k) cancels the zoom so it holds a constant on-screen size (the
-// collapsed-note-chip idiom), and translate(-50%,-50%) centres it. Unlike a
-// note it counter-scales unconditionally at every zoom (no CHIP_K threshold).
-const FRAME_ANCHOR_CSS = `
-.oa-cm-pin{position:absolute;left:calc(var(--x,0)*1px);top:calc(var(--y,0)*1px);transform:scale(calc(1/var(--k,1))) translate(-50%,-50%);transform-origin:0 0;z-index:2;width:18px;height:18px;padding:0;border:1.5px solid var(--oa-bg);border-radius:50% 50% 50% 2px;background:var(--oa-accent);cursor:pointer}
-.oa-cm-pin:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
-/* Comment tool armed (canvas): a Figma-style comment marker replaces the pan
-   cursor, its tail as the hotspot so the pin lands where the tip points. */
-html.oa-cm-arming,html.oa-cm-arming *{cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='27' height='27' viewBox='-2 -2 28 28'%3E%3Cpath d='M4 18V10a8 8 0 0 1 8-8 8 8 0 0 1 8 8 8 8 0 0 1-8 8H4z' fill='%23fff' stroke='%23fff' stroke-width='6' stroke-linejoin='round'/%3E%3Cpath d='M4 18V10a8 8 0 0 1 8-8 8 8 0 0 1 8 8 8 8 0 0 1-8 8H4z' fill='%23fff' stroke='%23000' stroke-width='1.2' stroke-linejoin='round'/%3E%3C/svg%3E") 6 19,crosshair !important}
-`;
-
 // The artifact presents as a sheet on a quiet backdrop inside the frame: the
 // root paints a token-derived backdrop tone and the body carries the artifact
 // as a rounded, hairline-bordered surface inset from the frame viewport. The
@@ -3264,8 +2953,8 @@ html.oa-cm-arming,html.oa-cm-arming *{cursor:url("data:image/svg+xml,%3Csvg xmln
 // frame's top edge (top: 0 / var(--oa-header-h), which is 0px inside the
 // frame) so scrolled content never leaks into a gap above the sticky bar.
 // Canvas-mode artifacts opt out: the frame detects the transformed .oa-plane
-// before first paint (the same signal the comments bridge uses) and stamps
-// data-shell="flat", restoring the full-bleed plane the canvas runtime owns.
+// before first paint and stamps data-shell="flat", restoring the full-bleed
+// plane the canvas runtime owns.
 const FRAME_SHELL_CSS = `
 :root{--oa-shell-gap:.75rem;--oa-shell-radius:8px;--oa-shell-backdrop:color-mix(in oklab,var(--oa-surface),var(--oa-fg) 3%)}
 html{background:var(--oa-shell-backdrop)}
@@ -3285,214 +2974,6 @@ const FRAME_SHELL_SCRIPT = `
   var root=document.documentElement;
   var plane=document.querySelector('.oa-plane');
   if(plane&&getComputedStyle(plane).transform!=='none'){root.setAttribute('data-shell','flat')}
-})();
-`;
-
-// Frame side, canvas mode: capture a click to drop a pin (world coords, read
-// once from the plane transform) and render existing point anchors as passive
-// plane children. No-op on non-canvas documents (text mode is separate).
-const FRAME_ANCHOR_SCRIPT = `
-(function(){
-  var plane=document.querySelector('.oa-plane');
-  if(!plane||getComputedStyle(plane).transform==='none')return;
-  // Origin must be the UNtransformed container (.oa-canvas). The plane's own
-  // getBoundingClientRect already includes translate(tx,ty), so using it and
-  // then subtracting m.e/m.f double-counts pan and drops pins off-click.
-  function screenToWorld(cx,cy){
-    var origin=plane.parentElement||plane;
-    var r=origin.getBoundingClientRect();
-    var m=new DOMMatrixReadOnly(getComputedStyle(plane).transform);
-    var k=m.a||1;
-    return {x:Math.round((cx-r.left-m.e)/k),y:Math.round((cy-r.top-m.f)/k)};
-  }
-  document.addEventListener('click',function(e){
-    if(!window.__oaArmed)return;
-    e.stopPropagation();e.preventDefault();
-    window.__oaArmed=null;
-    var w=screenToWorld(e.clientX,e.clientY);
-    if(window.__oaSend)window.__oaSend({type:'oa:anchor:new',anchor:{mode:'point',x:w.x,y:w.y,anchorVersion:window.__oaViewedVersion||1},point:{x:e.clientX,y:e.clientY}});
-  },true);
-  window.__oaRenderMarkers=function(list){
-    var old=plane.querySelectorAll('.oa-cm-pin');
-    for(var i=0;i<old.length;i++)old[i].remove();
-    var vv=window.__oaViewedVersion||1;
-    (list||[]).forEach(function(cm){
-      if(cm.done)return;
-      if(!cm.anchor||cm.anchor.mode!=='point')return;
-      if((cm.anchor.anchorVersion||1)>vv)return;
-      var pin=document.createElement('button');
-      pin.className='oa-cm-pin';pin.type='button';
-      pin.setAttribute('aria-label','Open comment');
-      pin.style.setProperty('--x',String(cm.anchor.x));
-      pin.style.setProperty('--y',String(cm.anchor.y));
-      pin.setAttribute('data-id',cm.id);
-      pin.addEventListener('click',function(ev){
-        ev.stopPropagation();
-        if(window.__oaSend)window.__oaSend({type:'oa:anchor:open',ids:[cm.id],point:{x:ev.clientX,y:ev.clientY}});
-      });
-      plane.appendChild(pin);
-    });
-  };
-  if(window.__oaComments&&window.__oaComments.length)window.__oaRenderMarkers(window.__oaComments);
-})();
-`;
-
-// Text-range highlight via the CSS Custom Highlight API — no DOM mutation of
-// the untrusted author content. A restrained accent tint reads in both themes.
-// Selection bubble (.oa-cm-sel) is the Notion-style "Comment" chip that appears
-// after a text selection so the user can start a comment without arming first.
-const FRAME_TEXT_CSS = `
-::highlight(oa-cm){background-color:color-mix(in oklab,var(--oa-accent),transparent 72%)}
-/* font-family is pinned to --oa-font — never inherit the artifact face. */
-.oa-cm-sel{position:fixed;z-index:2147483647;display:inline-flex;align-items:center;gap:.35rem;padding:.28rem .55rem .28rem .45rem;border-radius:6px;border:1px solid color-mix(in oklab,var(--oa-border),var(--oa-fg) 8%);background:var(--oa-bg);color:var(--oa-fg);font-family:var(--oa-font);font-size:.78rem;font-weight:600;line-height:1;letter-spacing:-.01em;cursor:pointer;transform:translate(-50%,.4rem);opacity:.98;transition:border-color .12s,background .12s,opacity .12s}
-.oa-cm-sel svg{display:block;width:14px;height:14px;flex-shrink:0}
-.oa-cm-sel:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
-.oa-cm-sel:active{transform:translate(-50%,.4rem) translateY(1px)}
-@media (hover:hover) and (pointer:fine){.oa-cm-sel:hover{border-color:color-mix(in oklab,var(--oa-border),var(--oa-fg) 28%)}}
-`;
-
-// Frame side, normal-page mode: capture a text selection into a quote selector
-// (posted to the host) and highlight existing text anchors, re-resolved against
-// the live document text. No-op on canvas documents (pins handle those). The
-// pure matcher is injected verbatim from src/anchor.ts so tests pin its
-// behaviour to the exact code that runs here.
-//
-// Notion-style selection UX: any non-empty text selection shows a floating
-// "Comment" chip at the selection. Clicking it posts oa:anchor:new so the host
-// opens compose. Armed mode still skips the chip and opens compose immediately.
-const FRAME_TEXT_SCRIPT = `
-(function(){
-  if(document.querySelector('.oa-plane'))return;
-  // esbuild's keepNames wraps named inner functions in __name(); that helper
-  // lives in the worker bundle, not this sandboxed frame, so the injected
-  // matcher sources below reference it. A passthrough shim makes them run here.
-  var __name=function(f){return f};
-  var buildTextAnchor=${buildTextAnchor.toString()};
-  var reAnchor=${reAnchor.toString()};
-  var SEL_ICON=${jsonForInlineScript(COMMENT_SVG)};
-  // Walk only rendered text — skip SCRIPT/STYLE so injected code never counts
-  // toward offsets. All three walkers share this filter so offsets are consistent.
-  function walker(){
-    return document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,{acceptNode:function(n){
-      var p=n.parentNode;
-      return p&&(p.nodeName==='SCRIPT'||p.nodeName==='STYLE')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT;
-    }});
-  }
-  function fullText(){
-    var w=walker();var s="",n;while((n=w.nextNode()))s+=n.textContent;return s;
-  }
-  function offsetOf(node,off){
-    // Element containers (e.g. selection starts at a <p>): map to the first/last
-    // text offset inside that subtree so multi-element ranges still work.
-    if(node.nodeType!==3){
-      var w=walker(),total=0,n,inside=false,acc=0;
-      while((n=w.nextNode())){
-        var p=n;var hit=false;
-        while(p){if(p===node){hit=true;break}p=p.parentNode}
-        if(hit){
-          if(!inside){inside=true;if(off===0)return total}
-          acc+=n.textContent.length;
-          if(off>0&&acc>=off)return total+n.textContent.length-(acc-off);
-        }else if(inside){
-          return total;
-        }
-        total+=n.textContent.length;
-      }
-      return total;
-    }
-    var w2=walker();var total2=0,n2;while((n2=w2.nextNode())){if(n2===node)return total2+off;total2+=n2.textContent.length;}
-    return total2;
-  }
-  function rangeOf(start,end){
-    var w=walker();
-    var pos=0,n,range=document.createRange(),startSet=false;
-    while((n=w.nextNode())){
-      var len=n.textContent.length;
-      if(!startSet&&pos+len>=start){range.setStart(n,start-pos);startSet=true;}
-      if(startSet&&pos+len>=end){range.setEnd(n,end-pos);return range;}
-      pos+=len;
-    }
-    return startSet?range:null;
-  }
-  var bubble=null;
-  function hideBubble(){if(bubble){bubble.remove();bubble=null}}
-  function postNew(anchor,point){
-    hideBubble();
-    if(window.__oaSend)window.__oaSend({type:'oa:anchor:new',anchor:anchor,point:point});
-  }
-  function showBubble(rect,anchor,point){
-    hideBubble();
-    bubble=document.createElement('button');
-    bubble.type='button';bubble.className='oa-cm-sel';
-    bubble.setAttribute('aria-label','Comment on selection');
-    bubble.innerHTML=SEL_ICON+'<span>Comment</span>';
-    var x=rect.left+rect.width/2,y=rect.bottom;
-    // Keep the chip inside the frame viewport.
-    x=Math.max(48,Math.min(x,window.innerWidth-48));
-    y=Math.max(0,Math.min(y,window.innerHeight-40));
-    bubble.style.left=x+'px';bubble.style.top=y+'px';
-    // mousedown preventDefault keeps the selection from collapsing before click.
-    bubble.addEventListener('mousedown',function(e){e.preventDefault();e.stopPropagation()});
-    bubble.addEventListener('click',function(e){
-      e.preventDefault();e.stopPropagation();
-      postNew(anchor,point);
-      var s=window.getSelection();if(s)s.removeAllRanges();
-    });
-    document.documentElement.appendChild(bubble);
-  }
-  function captureSelection(){
-    // Encrypted frames: text anchors are rejected server-side — no chip, no post.
-    if(window.__oaEncrypted){hideBubble();return}
-    var sel=window.getSelection();
-    if(!sel||sel.isCollapsed||sel.rangeCount===0){hideBubble();return}
-    var r=sel.getRangeAt(0);
-    var start=offsetOf(r.startContainer,r.startOffset);
-    var end=offsetOf(r.endContainer,r.endOffset);
-    if(end<=start){hideBubble();return}
-    // Ignore pure-whitespace selections (accidental double-clicks on gaps).
-    if(!fullText().slice(start,end).trim()){hideBubble();return}
-    var anchor=buildTextAnchor(fullText(),start,end,window.__oaViewedVersion||1);
-    var rect=r.getBoundingClientRect();
-    var point={x:rect.left+rect.width/2,y:rect.bottom};
-    if(window.__oaArmed){
-      window.__oaArmed=null;
-      if(typeof window.__oaOnArm==='function')window.__oaOnArm(null);
-      postNew(anchor,point);
-      return;
-    }
-    showBubble(rect,anchor,point);
-  }
-  document.addEventListener('mouseup',function(e){
-    // Don't re-open the bubble when the user is clicking it.
-    if(bubble&&bubble.contains(e.target))return;
-    // Defer so the browser finishes updating the selection after mouseup.
-    setTimeout(captureSelection,0);
-  });
-  document.addEventListener('selectionchange',function(){
-    var sel=window.getSelection();
-    if(!sel||sel.isCollapsed)hideBubble();
-  });
-  document.addEventListener('scroll',hideBubble,true);
-  document.addEventListener('keydown',function(e){if(e.key==='Escape')hideBubble()});
-  window.__oaRenderMarkers=function(list){
-    if(!window.CSS||!CSS.highlights||typeof Highlight==='undefined')return;
-    var run=function(){
-      var text=fullText(),vv=window.__oaViewedVersion||1,hl=new Highlight(),orphans=[];
-      (list||[]).forEach(function(cm){
-        if(cm.done)return;
-        if(!cm.anchor||cm.anchor.mode!=='text')return;
-        if((cm.anchor.anchorVersion||1)>vv)return;
-        var m=reAnchor(text,cm.anchor);
-        if(m==='orphan'){orphans.push(cm.id);return;}
-        var range=rangeOf(m.start,m.end);
-        if(range)hl.add(range);
-      });
-      CSS.highlights.set('oa-cm',hl);
-      if(window.__oaSend)window.__oaSend({type:'oa:orphans',ids:orphans});
-    };
-    if(window.requestIdleCallback)requestIdleCallback(run,{timeout:500});else run();
-  };
-  if(window.__oaComments&&window.__oaComments.length)window.__oaRenderMarkers(window.__oaComments);
 })();
 `;
 
@@ -3556,9 +3037,8 @@ const KEY_FRAME_LINKS_SCRIPT = `
 `;
 
 // Host side: the privileged endpoint. Guards every message by window identity,
-// switches over a fixed allowlist, and only ever sends the frame non-sensitive
-// data (theme + a public comment list; never delete tokens). anchor:new and
-// anchor:open are handled by the compose/drawer layers, which register hooks.
+// switches over a fixed allowlist, and forwards theme/config into the frame
+// plus safe off-page link navigation.
 function hostBridgeScript(artifactId: string): string {
   return `
 (function(){
@@ -3570,42 +3050,15 @@ function hostBridgeScript(artifactId: string): string {
   function post(msg){if(frame.contentWindow)frame.contentWindow.postMessage(msg,"*")}
   window.__oaToFrame=post;
   function theme(){return document.documentElement.getAttribute("data-theme")||"light"}
-  function inlined(){
-    var el=document.getElementById("oa-cm-data");
-    if(!el)return[];
-    try{return JSON.parse(el.textContent||"[]")}catch(e){return[]}
-  }
-  window.__oaInlinedComments=inlined;
   window.addEventListener("message",function(e){
     if(e.source!==frame.contentWindow)return;
     var msg=e.data;
     if(!msg||typeof msg!=="object")return;
     if(msg.type==="oa:ready"){
-      // Canvas: comments are pins, so the pin tool appears — but the drawer
-      // stays as the way to read the whole thread (a pin off-screen or on a
-      // done comment is otherwise unreachable). Document: comments are
-      // text-selection chips, so the pin tool goes away. Encrypted unlock
-      // shells keep the tool as the unanchored compose entry (text anchors are
-      // rejected server-side).
       window.__oaMode=msg.mode==="canvas"?"canvas":"text";
-      var tool=document.querySelector(".oa-cm-tool");
       var unlock=document.querySelector(".oa-unlock");
-      if(window.__oaMode==="canvas"){
-        if(tool)tool.style.display="";
-      }else{
-        if(tool&&!unlock)tool.style.display="none";
-      }
-      // Unlock shells keep .oa-unlock in the DOM; tell the frame so text-anchor
-      // capture stays off (REQ-017 — encrypted interactive comments are unanchored).
-      post({type:"oa:config",encrypted:!!unlock});
+      post({type:"oa:config",encrypted:!!unlock,viewedVersion:window.__oaViewedVersion||1});
       post({type:"oa:theme",theme:theme()});
-      post({type:"oa:comments",list:(window.__oaLiveComments?window.__oaLiveComments():inlined()),viewedVersion:window.__oaViewedVersion||1});
-    }else if(msg.type==="oa:anchor:new"){
-      if(typeof window.__oaOnAnchorNew==="function")window.__oaOnAnchorNew(msg);
-    }else if(msg.type==="oa:anchor:open"){
-      if(typeof window.__oaOnAnchorOpen==="function")window.__oaOnAnchorOpen(msg);
-    }else if(msg.type==="oa:orphans"){
-      if(typeof window.__oaOnOrphans==="function")window.__oaOnOrphans(msg);
     }else if(msg.type==="oa:open"&&typeof msg.href==="string"){
       oaOpenFromFrame(msg.href);
     }
@@ -3614,380 +3067,11 @@ function hostBridgeScript(artifactId: string): string {
 `;
 }
 
-// The serve-time-inlined public comment list, embedded as JSON for the host
-// bridge to forward into the frame (marker rendering happens frame-side). Only
-// public fields cross — never the delete-token hash.
-function commentsDataScript(comments: CommentMeta[]): string {
-  const publicList = comments.map((cm) => ({
-    id: cm.id,
-    author: cm.author,
-    body: cm.body,
-    anchor: cm.anchor,
-    done: cm.done,
-    createdAt: cm.createdAt,
-  }));
-  return `<script type="application/json" id="oa-cm-data">${jsonForInlineScript(
-    publicList,
-  )}</script>`;
-}
-
-// Host-side interactive UI (tasks 009+010): the "add comment" tool that arms
-// the frame, the compose popover positioned at the frame-reported point, the
-// create/delete network calls (the host is the only party that fetches), local
-// identity + delete-token storage, and drawer rendering. All comment fields are
-// rendered with textContent (never innerHTML) — author/body/quote are untrusted.
-const HOST_UI_SCRIPT = `
+// Host-side frame ready transition and global keyboard shortcuts.
+const HOST_SHORTCUTS_SCRIPT = `
 (function(){
-  // Cache DOM references
   var frame=document.getElementById("oa-frame");
-  var header=document.querySelector(".oa-header");
-  var drawer=document.getElementById("oa-cm-drawer");
-  var list=document.getElementById("oa-cm-list");
-  var toggle=document.querySelector(".oa-cm-toggle");
-  var filterBar=document.getElementById("oa-cm-filter");
-  var ID=window.__oaBridgeId;
-  if(!frame||!ID)return;
-  var drawerErrEl=document.getElementById("oa-cm-drawer-err");
-  var drawerErrTimer=null;
-
-  function headerH(){
-    if(!header)return 40;
-    return Math.round(header.getBoundingClientRect().height);
-  }
-
-  // Unified localStorage access with error handling
-  var storage={
-    get:function(key){try{return localStorage.getItem(key)}catch(e){return null}},
-    set:function(key,val){try{localStorage.setItem(key,val)}catch(e){}},
-    remove:function(key){try{localStorage.removeItem(key)}catch(e){}}
-  };
-
-  function drawerErr(msg){
-    if(!drawerErrEl)return;
-    drawerErrEl.textContent=msg;drawerErrEl.removeAttribute("hidden");
-    if(drawerErrTimer)clearTimeout(drawerErrTimer);
-    drawerErrTimer=setTimeout(function(){drawerErrEl.setAttribute("hidden","")},5000);
-  }
-  function getName(){return storage.get("oa-cm-name")||""}
-  function setName(v){storage.set("oa-cm-name",v)}
-  function saveToken(id,t){storage.set("oa-cm-dt-"+id,t)}
-  function getToken(id){return storage.get("oa-cm-dt-"+id)}
-  function dropToken(id){storage.remove("oa-cm-dt-"+id)}
-  // Owner moderation: /a/:id?wt=<artifact write token> grants delete on every
-  // comment (the server already accepts the write token on DELETE). The token is
-  // moved straight into storage and stripped from the URL so it stays out of
-  // history, and it never crosses into the frame.
-  function ownerToken(){return storage.get("oa-cm-wt-"+ID)}
-  (function(){try{
-    var u=new URL(location.href),wt=u.searchParams.get("wt");
-    if(!wt)return;
-    storage.set("oa-cm-wt-"+ID,wt);
-    u.searchParams.delete("wt");
-    history.replaceState(null,"",u.pathname+(u.search||"")+u.hash);
-  }catch(e){}})();
-  function deleteTokenFor(id){return getToken(id)||ownerToken()}
-
-  var state=(window.__oaInlinedComments?window.__oaInlinedComments():[])||[];
-  // The bridge answers oa:ready from here rather than re-reading the serve-time
-  // seed: on the encrypted path the frame only exists after decrypt, so the
-  // thread may already have changed by the time it announces itself.
-  window.__oaLiveComments=function(){return state};
-  var orphans={};
-  // Done comments drop out of the default "Open" view; the filter is how they
-  // come back. Markers in the frame follow the same rule (a done thread is
-  // resolved, so its pin/highlight goes quiet).
-  var filter="open";
-  // Unlock shells keep .oa-unlock in the DOM (hidden after decrypt). Encrypted
-  // artifacts only allow unanchored interactive comments (text anchors rejected).
-  var encrypted=!!document.querySelector(".oa-unlock");
-
-  var arm=document.createElement("button");
-  arm.type="button";arm.className="oa-cm-tool";arm.innerHTML=${jsonForInlineScript(COMMENT_ADD_SVG)};
-  arm.setAttribute("aria-pressed","false");arm.title="Add a comment";arm.setAttribute("aria-label","Add a comment");
-  // Pin tool is canvas-only. Hide until oa:ready reports canvas; encrypted
-  // unlock shells keep it visible as the unanchored compose entry.
-  if(!encrypted)arm.style.display="none";
-  if(toggle&&toggle.parentNode)toggle.parentNode.insertBefore(arm,toggle);else if(header)header.appendChild(arm);
-  function setArmed(on){
-    arm.setAttribute("aria-pressed",on?"true":"false");
-    if(window.__oaToFrame)window.__oaToFrame({type:"oa:arm",mode:on?"on":null});
-  }
-  arm.addEventListener("click",function(e){
-    // Encrypted: unanchored compose only. Canvas: arm for pin drop.
-    if(encrypted){openCompose(null,{x:window.innerWidth/2,y:headerH()+48});return}
-    setArmed(arm.getAttribute("aria-pressed")!=="true");
-  });
-
-  var pop=document.createElement("div");
-  pop.className="oa-cm-compose";pop.id="oa-cm-compose";pop.setAttribute("hidden","");
-  var nameEl=document.createElement("input");nameEl.type="text";nameEl.className="oa-cm-name";nameEl.placeholder="Your name (optional)";nameEl.setAttribute("aria-label","Your name");nameEl.setAttribute("hidden","");
-  var row=document.createElement("div");row.className="oa-cm-row";
-  var bodyEl=document.createElement("textarea");bodyEl.className="oa-cm-body";bodyEl.rows=1;bodyEl.placeholder="Add a comment";bodyEl.setAttribute("aria-label","Comment");
-  var sendBtn=document.createElement("button");sendBtn.type="button";sendBtn.className="oa-cm-send";sendBtn.setAttribute("aria-label","Post comment");sendBtn.setAttribute("aria-disabled","true");sendBtn.innerHTML=${jsonForInlineScript(SEND_ARROW_SVG)};
-  row.appendChild(bodyEl);row.appendChild(sendBtn);
-  var errEl=document.createElement("div");errEl.className="oa-cm-err";errEl.setAttribute("role","alert");errEl.setAttribute("hidden","");
-  pop.appendChild(nameEl);pop.appendChild(row);pop.appendChild(errEl);
-  document.body.appendChild(pop);
-
-  var pending=null,posting=false;
-  function autosize(){bodyEl.style.height="auto";bodyEl.style.height=Math.min(bodyEl.scrollHeight,128)+"px"}
-  function refreshSend(){var ready=!!bodyEl.value.trim();if(ready){sendBtn.setAttribute("data-ready","");sendBtn.setAttribute("aria-disabled","false")}else{sendBtn.removeAttribute("data-ready");sendBtn.setAttribute("aria-disabled","true")}}
-  function clearErr(){errEl.textContent="";errEl.setAttribute("hidden","")}
-  function closePop(){pop.setAttribute("hidden","");pending=null;bodyEl.value="";clearErr();autosize();refreshSend()}
-  function openCompose(anchor,point){
-    pending=anchor||null;setArmed(false);clearErr();
-    var saved=getName();
-    if(saved){nameEl.value=saved;nameEl.setAttribute("hidden","")}else{nameEl.value="";nameEl.removeAttribute("hidden")}
-    bodyEl.value="";refreshSend();
-    var px=(point&&point.x)||16,py=((point&&point.y)||16)+headerH();
-    pop.style.left=Math.max(8,Math.min(px,window.innerWidth-360))+"px";
-    pop.style.top=Math.max(8,Math.min(py,window.innerHeight-120))+"px";
-    pop.removeAttribute("hidden");autosize();bodyEl.focus();
-  }
-  bodyEl.addEventListener("input",function(){autosize();refreshSend();clearErr()});
-  bodyEl.addEventListener("keydown",function(e){if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();submit()}});
-  document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!pop.hasAttribute("hidden"))closePop()});
-  document.addEventListener("mousedown",function(e){if(pop.hasAttribute("hidden"))return;if(pop.contains(e.target)||arm===e.target||arm.contains(e.target))return;closePop()});
-  window.__oaOnAnchorNew=function(msg){
-    var a=msg&&msg.anchor||null;
-    // Defense in depth: never open compose with a text anchor on encrypted.
-    if(encrypted&&a&&a.mode==="text")a=null;
-    openCompose(a,msg&&msg.point);
-  };
-  sendBtn.addEventListener("click",submit);
-  function submit(){
-    var body=bodyEl.value.trim();if(!body||posting)return;
-    var author=nameEl.value.trim();if(author)setName(author);
-    posting=true;clearErr();
-    fetch("/api/artifacts/"+ID+"/comments",{method:"POST",headers:{"content-type":"application/json"},
-      body:JSON.stringify({body:body,author:author||null,anchor:pending,anchorVersion:(pending&&pending.anchorVersion)||1})})
-      .then(function(r){return r.ok?r.json():Promise.reject(r.status)})
-      .then(function(cm){if(cm.deleteToken)saveToken(cm.id,cm.deleteToken);
-        state.push({id:cm.id,author:cm.author,body:cm.body,anchor:cm.anchor,done:!!cm.done,createdAt:cm.createdAt});
-        sync();closePop();
-        // Live bridge: if a live session's WebSocket is up, stream the
-        // comment to the agent's watcher right away — the agent polls it as
-        // a comment event instead of waiting for a pick+submit.
-        if(window.__oaLivePush)window.__oaLivePush({type:"comment",id:cm.id,body:cm.body,author:cm.author||null,anchor:cm.anchor||null,createdAt:cm.createdAt});
-      }).catch(function(err){
-        errEl.textContent=typeof err==="number"?"Could not post ("+err+")":"Could not post";
-        errEl.removeAttribute("hidden");
-      }).then(function(){posting=false});
-  }
-
-  // Counts the default (open) view, not the whole thread: a fully-done thread
-  // otherwise shows a badge of "3" over a drawer reading "No open comments."
-  function bumpCount(){
-    var n=state.filter(function(c){return !c.done}).length;
-    if(toggle){
-      if(n>0){toggle.setAttribute("data-count",String(n));var c=toggle.querySelector(".oa-cm-count");if(c)c.textContent=String(n)}
-      else{toggle.removeAttribute("data-count");var c2=toggle.querySelector(".oa-cm-count");if(c2)c2.textContent="0"}
-    }
-    var hc=document.getElementById("oa-cm-head-count");
-    if(hc){if(n>0){hc.setAttribute("data-count",String(n));hc.textContent=String(n)}else{hc.removeAttribute("data-count");hc.textContent="0"}}
-  }
-  function relTime(iso){
-    var t=Date.parse(iso);if(isNaN(t))return"";
-    var s=Math.max(0,(Date.now()-t)/1e3);
-    if(s<45)return"just now";
-    var m=Math.round(s/60);if(m<60)return m===1?"1 minute ago":m+" minutes ago";
-    var h=Math.round(m/60);if(h<24)return h===1?"1 hour ago":h+" hours ago";
-    var d=Math.round(h/24);if(d<7)return d===1?"1 day ago":d+" days ago";
-    return new Date(t).toLocaleDateString(undefined,{month:"short",day:"numeric"});
-  }
-  function initialOf(name){
-    if(!name)return"?";
-    var ch=[...name.trim()][0];
-    return ch?ch.toUpperCase():"?";
-  }
-  // Scoped to the drawer, not the list: the filter dropdown lives in the head
-  // and must close alongside the per-comment menus.
-  function closeMenus(except){
-    if(!drawer)return;
-    var menus=drawer.querySelectorAll(".oa-cm-menu");
-    for(var i=0;i<menus.length;i++){
-      if(menus[i]===except)continue;
-      menus[i].setAttribute("hidden","");
-      var btn=menus[i].parentElement&&menus[i].parentElement.querySelector('[aria-haspopup="menu"]');
-      if(btn)btn.setAttribute("aria-expanded","false");
-    }
-  }
-  function toggleMenu(btn,menu){
-    var open=menu.hasAttribute("hidden");
-    closeMenus(menu);
-    if(open){menu.removeAttribute("hidden");btn.setAttribute("aria-expanded","true")}
-    else{menu.setAttribute("hidden","");btn.setAttribute("aria-expanded","false")}
-  }
-  function itemEl(cm){
-    var item=document.createElement("div");item.className="oa-cm-item";item.setAttribute("data-id",cm.id);
-    if(cm.done)item.setAttribute("data-done","");
-    var avatar=document.createElement("div");avatar.className="oa-cm-avatar";avatar.setAttribute("aria-hidden","true");
-    avatar.textContent=initialOf(cm.author);
-    var stack=document.createElement("div");stack.className="oa-cm-stack";
-    var top=document.createElement("div");top.className="oa-cm-top";
-    var title=document.createElement("div");title.className="oa-cm-title";title.textContent=cm.body;
-    var trail=document.createElement("span");trail.className="oa-cm-trail";
-    var actions=document.createElement("div");actions.className="oa-cm-actions";
-    var more=document.createElement("button");more.type="button";more.className="oa-cm-more";
-    more.setAttribute("aria-label","More actions");more.setAttribute("aria-expanded","false");more.setAttribute("aria-haspopup","menu");
-    more.innerHTML=${jsonForInlineScript(MORE_DOTS_SVG)};
-    var menu=document.createElement("div");menu.className="oa-cm-menu";menu.setAttribute("role","menu");menu.setAttribute("hidden","");
-    // Always-available action, so the more control is never an empty menu on a
-    // comment this viewer cannot delete.
-    var copy=document.createElement("button");copy.type="button";copy.setAttribute("role","menuitem");copy.textContent="Copy text";
-    copy.addEventListener("click",function(e){
-      e.stopPropagation();closeMenus();
-      try{navigator.clipboard.writeText(cm.body)}catch(err){}
-    });
-    menu.appendChild(copy);
-    if(deleteTokenFor(cm.id)){
-      var del=document.createElement("button");del.type="button";del.className="oa-cm-del";del.setAttribute("role","menuitem");del.textContent="Delete";
-      del.addEventListener("click",function(e){e.stopPropagation();closeMenus();remove(cm.id)});
-      menu.appendChild(del);
-    }
-    more.addEventListener("click",function(e){e.stopPropagation();toggleMenu(more,menu)});
-    actions.appendChild(more);actions.appendChild(menu);trail.appendChild(actions);
-    var doneBtn=document.createElement("button");
-    doneBtn.type="button";doneBtn.className="oa-cm-done";
-    doneBtn.setAttribute("aria-pressed",cm.done?"true":"false");
-    doneBtn.setAttribute("aria-label",cm.done?"Mark not done":"Mark done");
-    doneBtn.innerHTML=${jsonForInlineScript(DONE_CHECK_SVG)};
-    doneBtn.addEventListener("click",function(e){e.stopPropagation();toggleDone(cm.id)});
-    // Always offered: the server is the authority on who may resolve, and a
-    // refused toggle rolls back and says why rather than being pre-disabled.
-    trail.appendChild(doneBtn);
-    top.appendChild(title);top.appendChild(trail);
-    var byline=document.createElement("div");byline.className="oa-cm-byline";
-    var who=document.createElement("span");
-    if(cm.author){who.className="oa-cm-author";who.textContent=cm.author}else{who.className="oa-cm-anon";who.textContent="anonymous"}
-    byline.appendChild(who);
-    byline.appendChild(document.createTextNode(" \\u00b7 "));
-    var time=document.createElement("span");time.className="oa-cm-time";time.textContent=relTime(cm.createdAt);time.title=cm.createdAt||"";
-    byline.appendChild(time);
-    if(cm.anchor){
-      var vv=window.__oaViewedVersion||1,av=cm.anchor.anchorVersion||1;
-      if(av!==vv){byline.appendChild(document.createTextNode(" "));var tag=document.createElement("span");tag.className="oa-cm-tag";tag.textContent="v"+av;byline.appendChild(tag)}
-      if(orphans[cm.id]){byline.appendChild(document.createTextNode(" "));var det=document.createElement("span");det.className="oa-cm-detached";det.textContent="detached";byline.appendChild(det)}
-    }
-    stack.appendChild(top);stack.appendChild(byline);
-    item.appendChild(avatar);item.appendChild(stack);
-    return item;
-  }
-  function visible(){
-    if(filter==="done")return state.filter(function(c){return !!c.done});
-    if(filter==="all")return state.slice();
-    return state.filter(function(c){return !c.done});
-  }
-  function renderList(){if(!list)return;list.textContent="";
-    var rows=visible();
-    if(!rows.length){
-      var p=document.createElement("p");p.className="oa-cm-empty";
-      p.textContent=!state.length?"No comments yet. Click on the artifact to leave a comment, or type below.":(filter==="done"?"No done comments.":"No open comments.");
-      list.appendChild(p);return;
-    }
-    rows.forEach(function(cm){list.appendChild(itemEl(cm))});
-  }
-  if(filterBar){
-    var filterBtn=filterBar.querySelector(".oa-cm-filter-btn");
-    var filterMenu=filterBar.querySelector(".oa-cm-filter-menu");
-    filterBtn.addEventListener("click",function(e){e.stopPropagation();toggleMenu(filterBtn,filterMenu)});
-    filterMenu.addEventListener("click",function(e){
-      var b=e.target&&e.target.closest?e.target.closest("[data-filter]"):null;
-      if(!b||!filterMenu.contains(b))return;
-      e.stopPropagation();
-      filter=b.getAttribute("data-filter")||"open";
-      var opts=filterMenu.querySelectorAll("[data-filter]");
-      for(var i=0;i<opts.length;i++)opts[i].setAttribute("aria-checked",opts[i]===b?"true":"false");
-      closeMenus();renderList();
-    });
-  }
-  function toFrame(){if(window.__oaToFrame)window.__oaToFrame({type:"oa:comments",list:state,viewedVersion:window.__oaViewedVersion||1})}
-  function sync(){renderList();bumpCount();toFrame()}
-  // Resolving hides a comment from the default view, so the server gates it like
-  // delete: the comment's own token, or the owner's write token. The control is
-  // always live — we attempt, and roll back with a reason if refused.
-  function toggleDone(id){
-    var cm=null;for(var i=0;i<state.length;i++){if(state[i].id===id){cm=state[i];break}}
-    if(!cm)return;
-    var tok=deleteTokenFor(id);
-    var next=!cm.done;
-    // Optimistic UI — roll back on failure.
-    cm.done=next;renderList();bumpCount();toFrame();
-    var headers={"content-type":"application/json"};
-    if(tok)headers.authorization="Bearer "+tok;
-    fetch("/api/artifacts/"+ID+"/comments/"+id,{method:"PATCH",headers:headers,body:JSON.stringify({done:next})})
-      .then(function(r){if(!r.ok)return Promise.reject(r.status)})
-      .catch(function(s){
-        cm.done=!next;renderList();bumpCount();toFrame();
-        drawerErr(s===401||s===403
-          ?"Only the comment's author or the artifact owner can resolve this."
-          :"Could not update that comment.");
-      });
-  }
-  function remove(id){var tok=deleteTokenFor(id);if(!tok)return;
-    // Optimistic remove + undo toast: hide immediately, give 5s to undo.
-    var removed=state.filter(function(c){return c.id===id});
-    state=state.filter(function(c){return c.id!==id});sync();
-    var undone=false,timer=null;
-    // Build an undo toast using the existing toast container.
-    var tc=document.getElementById('oa-toast-container');
-    var toast=null;
-    if(tc){
-      toast=document.createElement('div');toast.className='oa-toast oa-toast-undo';toast.setAttribute('role','status');
-      var msg=document.createElement('span');msg.textContent='Comment deleted';
-      var undoBtn=document.createElement('button');undoBtn.type='button';undoBtn.className='oa-toast-undo-btn';undoBtn.textContent='Undo';
-      undoBtn.addEventListener('click',function(e){
-        e.stopPropagation();undone=true;if(timer)clearTimeout(timer);
-        state=removed.concat(state);sync();
-        if(toast){toast.setAttribute('data-removing','');setTimeout(function(){toast.remove()},200)}
-      });
-      toast.appendChild(msg);toast.appendChild(undoBtn);
-      var bar=document.createElement('div');bar.className='oa-toast-undo-bar';
-      toast.appendChild(bar);
-      tc.appendChild(toast);
-      toast.addEventListener('click',function(e){if(e.target===toast){undoBtn.click()}});
-    }
-    timer=setTimeout(function(){
-      if(undone)return;
-      if(toast){toast.setAttribute('data-removing','');setTimeout(function(){toast.remove()},200)}
-      fetch("/api/artifacts/"+ID+"/comments/"+id,{method:"DELETE",headers:{authorization:"Bearer "+tok}})
-        .then(function(r){
-          if(!r.ok){
-            // Restore on failure.
-            state=removed.concat(state);sync();dropToken(id);
-            drawerErr(r.status===401||r.status===403
-              ?"Only the comment's author or the artifact owner can delete this."
-              :"Could not delete that comment.");
-          }else{dropToken(id)}
-        });
-    },5000);
-  }
-  // Click-away closes any open menu. Triggers and menu interiors are exempt so
-  // mousedown does not race the click handler that opens/acts on them.
-  document.addEventListener("mousedown",function(e){
-    var t=e.target;
-    if(t&&t.closest&&(t.closest(".oa-cm-menu")||t.closest('[aria-haspopup="menu"]')))return;
-    closeMenus();
-  });
-  document.addEventListener("keydown",function(e){if(e.key==="Escape")closeMenus()});
-  window.__oaOnOrphans=function(msg){
-    orphans={};
-    (msg&&msg.ids||[]).forEach(function(id){if(typeof id==="string")orphans[id]=true});
-    renderList();
-  };
-  window.__oaOnAnchorOpen=function(msg){
-    if(drawer){drawer.setAttribute("data-open","");drawer.setAttribute("aria-hidden","false");if(toggle)toggle.setAttribute("aria-expanded","true")}
-    var id=msg&&msg.ids&&msg.ids[0];if(!id||!list||typeof id!=="string")return;
-    // Avoid attribute-selector injection from frame-supplied ids: walk children.
-    var el=null,kids=list.children;
-    for(var i=0;i<kids.length;i++){if(kids[i].getAttribute("data-id")===id){el=kids[i];break}}
-    if(el){el.scrollIntoView({block:"center"});el.setAttribute("data-focus","");setTimeout(function(){el.removeAttribute("data-focus")},1600)}
-  };
-
-  // Upgrade the server-rendered list so this browser's own comments gain a
-  // Delete control (the server can't know which delete tokens we hold), and
-  // sync the badge to the filtered view this render actually produced.
-  renderList();bumpCount();
+  if(!frame)return;
 
   // Frame ready transition & global shortcuts
   function markReady(){frame.setAttribute("data-ready","")}
@@ -3998,9 +3082,7 @@ const HOST_UI_SCRIPT = `
   document.addEventListener("keydown",function(e){
     if(e.target&&(/^(INPUT|TEXTAREA|SELECT)$/i.test(e.target.tagName)||e.target.isContentEditable))return;
     if(e.ctrlKey||e.metaKey||e.altKey)return;
-    if(e.key==="c"||e.key==="C"){
-      if(toggle){e.preventDefault();toggle.click()}
-    }else if(e.key==="t"||e.key==="T"){
+    if(e.key==="t"||e.key==="T"){
       var themeBtn=document.getElementById("oa-theme-toggle");
       if(themeBtn){e.preventDefault();themeBtn.click()}
     }else if(e.key==="l"||e.key==="L"){
@@ -4021,12 +3103,14 @@ const HOST_UI_SCRIPT = `
   sheet.innerHTML='<div class="oa-shortcut-sheet-inner">'+
     '<h2 class="oa-shortcut-sheet-title">Keyboard shortcuts</h2>'+
     '<dl class="oa-shortcut-list">'+
-    '<dt><kbd tabindex="0">C</kbd></dt><dd>Toggle comments</dd>'+
+    '<dt><kbd tabindex="0">Right-drag</kbd></dt><dd>Draw anywhere on page</dd>'+
+    '<dt><kbd tabindex="0">2x Right-click</kbd></dt><dd>Quote / pin comment</dd>'+
+    '<dt><kbd tabindex="0">\\u2318Z</kbd> / <kbd tabindex="0">\\u2318\\u21e7Z</kbd></dt><dd>Undo / redo drawing</dd>'+
     '<dt><kbd tabindex="0">T</kbd></dt><dd>Toggle theme</dd>'+
     '<dt><kbd tabindex="0">L</kbd></dt><dd>Toggle live editor</dd>'+
     '<dt><kbd tabindex="0">H</kbd></dt><dd>Toggle handoff recording</dd>'+
     '<dt><kbd tabindex="0">?</kbd></dt><dd>Show this sheet</dd>'+
-    '<dt><kbd tabindex="0">Esc</kbd></dt><dd>Close sheet / drawer / dock</dd>'+
+    '<dt><kbd tabindex="0">Esc</kbd></dt><dd>Close sheet / dock</dd>'+
     '</dl></div>';
   document.body.appendChild(sheet);
   var sheetPrevFocus=null;
@@ -4256,7 +3340,6 @@ export function unlockShell(options: UnlockShellOptions): string {
     branded,
     brandUrl,
     artifactId,
-    comments,
     envelope,
     nonce,
     versions,
@@ -4367,8 +3450,6 @@ input.focus();
 `;
 
   const ogDescription = description || title;
-  const commentsList = comments ?? [];
-  const drawer = commentsDrawerHtml(artifactId, commentsList);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -4391,10 +3472,10 @@ input.focus();
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(ogDescription)}">
 <meta name="twitter:image" content="${escapeHtml(ogImage)}">
-<style>${RESET_CSS}${UNLOCK_CSS}${COMMENTS_CSS}</style>
+<style>${RESET_CSS}${UNLOCK_CSS}</style>
 </head>
 <body>
-${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, artifactId, openCommentsCount(commentsList), canManage, visibility, false, false, true, number)}
+${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, canManage, visibility, false, false, true, number)}
 <div class="oa-unlock">
   <form class="oa-card" id="oa-form">
     <div class="oa-emoji">${escapeHtml(favicon)}</div>
@@ -4407,20 +3488,17 @@ ${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion,
   </form>
 </div>
 <iframe id="oa-frame" sandbox="allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write" title="${escapeHtml(title)}"></iframe>
-${drawer}
-${commentsDataScript(commentsList)}
 <script nonce="${nonce}">window.__oaViewedVersion=${Number(currentVersion ?? 1)};window.__oaCanManage=${canManage};</script>
 <script nonce="${nonce}">${unlockScript}</script>
 <script nonce="${nonce}">${VERSION_SCRIPT}</script>
 <script nonce="${nonce}">${THEME_SCRIPT}</script>
 <script nonce="${nonce}">${LAYOUT_SCRIPT}</script>
 <script nonce="${nonce}">${HEADER_SCRIPT}</script>
-<script nonce="${nonce}">${escapeInlineScript(COMMENTS_SCRIPT)}</script>
 <script nonce="${nonce}">${escapeInlineScript(hostBridgeScript(artifactId))}</script>
 <script nonce="${nonce}">${escapeInlineScript(annotationsRelayScript(artifactId))}</script>
 <script nonce="${nonce}">${HOST_CLIPBOARD_RELAY_SCRIPT}</script>
 <script nonce="${nonce}">${VISIBILITY_SCRIPT}</script>
-<script nonce="${nonce}">${escapeInlineScript(HOST_UI_SCRIPT)}</script>
+<script nonce="${nonce}">${escapeInlineScript(HOST_SHORTCUTS_SCRIPT)}</script>
 <script nonce="${nonce}">${KEY_CHIP_SCRIPT}</script>
 </body>
 </html>
@@ -4751,7 +3829,7 @@ export function directoryPage(options: DirectoryPageOptions): string {
 <script nonce="${nonce}">try{if(localStorage.getItem("oa-key"))document.documentElement.classList.add("oa-has-key")}catch(e){}</script>
 </head>
 <body>
-${headerHtml("📚", "Directory", brand, branded, brandUrl, undefined, undefined, undefined, undefined, 0, false, "public", false, false, false)}
+${headerHtml("📚", "Directory", brand, branded, brandUrl, undefined, undefined, undefined, false, "public", false, false, false)}
 <main class="oa-dir">
   <div class="oa-dir-loading" id="oa-dir-loading" role="status">Loading pages…</div>
   <div class="oa-unlock" id="oa-dir-locked">

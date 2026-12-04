@@ -556,8 +556,6 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
 
   function openComposePopover(opts){
     closePopover();
-    var selChip=document.querySelector(".oa-cm-sel");
-    if(selChip)selChip.remove();
 
     var pop=document.createElement("div");
     pop.className="oa-ann-popover";
@@ -1401,6 +1399,16 @@ export function annotationsRelayScript(artifactId: string): string {
   };
   function savedKey(){return store.get("oa-key")}
   function ownerWt(){return store.get("oa-cm-wt-"+ID)}
+  // Owner moderation: /a/:id?wt=<artifact write token> stores the token on the
+  // host origin and strips it from the URL so it never leaks into history or
+  // crosses into the sandboxed iframe.
+  (function(){try{
+    var u=new URL(location.href),wt=u.searchParams.get("wt");
+    if(!wt)return;
+    store.set("oa-cm-wt-"+ID,wt);
+    u.searchParams.delete("wt");
+    history.replaceState(null,"",u.pathname+(u.search||"")+u.hash);
+  }catch(e){}})();
   function tokenKey(annId){return "oa-ann-dt-"+ID+"-"+annId}
   function saveAnnToken(annId,t){if(annId&&t)store.set(tokenKey(annId),t)}
   function getAnnToken(annId){return store.get(tokenKey(annId))}

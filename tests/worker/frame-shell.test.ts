@@ -138,7 +138,7 @@ describe("GET /a/:id — the host page stays full-bleed", () => {
     const hostHtml = await res.text();
     expect(hostHtml).toContain("opacity:0;transition:opacity .15s ease");
     expect(hostHtml).toContain("#oa-frame[data-ready]{opacity:1}");
-    expect(hostHtml).toContain('e.key==="c"||e.key==="C"');
+    expect(hostHtml).not.toContain('e.key==="c"||e.key==="C"');
     expect(hostHtml).toContain('e.key==="t"||e.key==="T"');
   });
 });

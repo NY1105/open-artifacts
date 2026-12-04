@@ -292,7 +292,6 @@ export function createApp(
     const url = artifactUrl(c, record.id);
     const ogImage = ogImageUrl(c, record.id);
     const brandUrl = c.env.BRAND_URL ?? null;
-    const comments = await store.listComments(record.id);
     const frameSrc = `/a/${record.id}/frame${rawVersion !== undefined ? `?v=${encodeURIComponent(rawVersion)}` : ""}`;
 
     if (encrypted) {
@@ -315,7 +314,6 @@ export function createApp(
         branded,
         brandUrl,
         artifactId: record.id,
-        comments,
         envelope: { ...content.encrypted, ciphertext: content.body },
         nonce,
         versions,
@@ -337,7 +335,6 @@ export function createApp(
       branded,
       brandUrl,
       artifactId: record.id,
-      comments,
       frameSrc,
       nonce,
       versions,

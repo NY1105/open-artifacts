@@ -87,25 +87,15 @@ describe("frame document carries the text-highlight runtime", () => {
     const html = await (
       await exports.default.fetch(`http://artifacts.test/a/${id}/frame`)
     ).text();
-    expect(html).toContain("::highlight(oa-cm)");
-    expect(html).toContain("CSS.highlights.set('oa-cm'");
-    // Notion-style selection chip: appear on select, open compose on click.
-    expect(html).toContain(".oa-cm-sel");
-    expect(html).toContain("Comment on selection");
-    expect(html).toContain("showBubble");
-    // Chrome typeface — never inherit the artifact's face.
+    // Legacy selection-triggered comment bubble & highlights are removed.
+    expect(html).not.toContain("::highlight(oa-cm)");
+    expect(html).not.toContain(".oa-cm-sel");
+    expect(html).not.toContain("Comment on selection");
+    expect(html).not.toContain("showBubble");
+    // New double-right-click quote comment highlight & chrome typeface remain.
+    expect(html).toContain("::highlight(oa-ann-quotes)");
     expect(html).toContain("font-family:var(--oa-font)");
     expect(html).toContain("--oa-font:");
-    // Encrypted frames suppress the selection chip (server rejects text anchors).
     expect(html).toContain("window.__oaEncrypted");
-    // Orphan ids are reported to the host drawer (REQ-010).
-    expect(html).toContain("type:'oa:orphans'");
-    // The matcher source was injected verbatim.
-    expect(html).toContain("function reAnchor");
-    // esbuild's keepNames wraps inner functions in __name(); the frame must
-    // ship a passthrough shim or the injected matcher throws at runtime.
-    if (html.includes("__name(")) {
-      expect(html).toContain("var __name=function(f){return f}");
-    }
   });
 });

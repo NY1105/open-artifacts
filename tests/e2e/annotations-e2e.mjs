@@ -157,10 +157,8 @@ async function main() {
 
   console.log(`Starting local wrangler dev on ${ORIGIN}...`);
   const wrangler = spawn(
-    "pnpm",
+    join(ROOT, "node_modules/.bin/wrangler"),
     [
-      "exec",
-      "wrangler",
       "dev",
       "--ip",
       "127.0.0.1",
@@ -170,7 +168,7 @@ async function main() {
       persistDir,
       "--local",
     ],
-    { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] },
+    { cwd: ROOT, stdio: ["ignore", "ignore", "pipe"] },
   );
 
   let wranglerStderr = "";
@@ -724,7 +722,7 @@ async function main() {
       "PASS 4/7: Eraser removes intersected strokes, Cmd+Z restores erased stroke, and color swatch switches seamlessly back to Draw mode.",
     );
 
-    // --- TEST 3: Highlight Text + Double Right-Click -> Quote Comment ---
+    // --- TEST 5: Highlight Text -> NO legacy Comment bubble; Double Right-Click -> New Quote Comment ---
     const quotePos = await evalFrame(
       frameCtx,
       `(() => {
@@ -738,9 +736,55 @@ async function main() {
         const sel = window.getSelection();
         sel.removeAllRanges();
         sel.addRange(r);
+        p.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
         const rect = r.getBoundingClientRect();
         return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
       })()`,
+    );
+    await sleep(120);
+
+    const legacyUi = await evalFrame(
+      frameCtx,
+      `({
+        hasLegacyChip: Boolean(document.querySelector(".oa-cm-sel")),
+        hasLegacyPin: Boolean(document.querySelector(".oa-cm-pin")),
+      })`,
+    );
+    const hostLegacyUi = await evalHost(`({
+      hasDrawer: Boolean(document.getElementById("oa-cm-drawer")),
+      hasToggle: Boolean(document.querySelector(".oa-cm-toggle")),
+      hasCompose: Boolean(document.getElementById("oa-cm-compose")),
+      hasNameInput: Boolean(document.querySelector('input[placeholder*="Your name"]')),
+    })`);
+    assert.equal(
+      legacyUi.hasLegacyChip,
+      false,
+      "Selecting text must NOT pop up the legacy Comment chip",
+    );
+    assert.equal(
+      legacyUi.hasLegacyPin,
+      false,
+      "Legacy comment pin must not exist",
+    );
+    assert.equal(
+      hostLegacyUi.hasDrawer,
+      false,
+      "Legacy comment drawer must not exist",
+    );
+    assert.equal(
+      hostLegacyUi.hasToggle,
+      false,
+      "Legacy comment header button must not exist",
+    );
+    assert.equal(
+      hostLegacyUi.hasCompose,
+      false,
+      "Legacy comment composer must not exist",
+    );
+    assert.equal(
+      hostLegacyUi.hasNameInput,
+      false,
+      'Legacy "Your name (optional)" input must not exist',
     );
     const qx = Math.round(frameRect.left + quotePos.x);
     const qy = Math.round(frameRect.top + quotePos.y);
@@ -903,13 +947,20 @@ async function main() {
       "PASS 6/7: Both strokes and comment pin persist and reopen cleanly after reload.",
     );
 
+    // Close the interactive Chrome instance cleanly before CLI --render launches its own.
+    chrome?.cdp?.close();
+    try {
+      chrome?.proc?.kill("SIGTERM");
+    } catch {}
+    chrome = null;
+
     // --- TEST 7: CLI readback + --svg + --render PNG ---
     const svgOut = join(tmpDir, "overlay.svg");
     const pngOut = join(tmpDir, "annotated.png");
     const { stdout: cliOut } = await execFileAsync(
       "node",
       [CLI, "annotations", pageUrl, "--svg", svgOut, "--render", pngOut],
-      { cwd: ROOT, env: { ...process.env, HOME: tmpDir } },
+      { cwd: ROOT, env: process.env },
     );
     assert.ok(
       cliOut.includes("key architectural insight"),

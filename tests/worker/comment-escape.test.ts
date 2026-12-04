@@ -47,13 +47,13 @@ describe("comment text is escaped in the host chrome", () => {
       },
     ],
   ] as const) {
-    it(`${name}: no raw markup from a comment reaches the HTML`, async () => {
+    it(`${name}: no raw markup from a legacy comment reaches the HTML`, async () => {
       const html = await hostWithComment(extra);
       expect(html).not.toContain("<img src=x");
       expect(html).not.toContain("<script>window.__pwned");
       expect(html).not.toContain("</script><script>");
-      // The payload is still there, as inert JSON data.
-      expect(html).toContain("window.__pwned=1");
+      // Legacy comments are no longer rendered into host HTML at all.
+      expect(html).not.toContain("window.__pwned=1");
     });
   }
 });

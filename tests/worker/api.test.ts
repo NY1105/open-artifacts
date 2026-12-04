@@ -638,14 +638,14 @@ describe("the feedback channel is gone", () => {
     expect(get.status).toBe(404);
   });
 
-  it("serves no feedback control in the host chrome", async () => {
+  it("serves no legacy feedback or legacy comment controls in the host chrome", async () => {
     const created = await createArtifact();
     const html = await (
       await exports.default.fetch(`${BASE}/a/${created.id}`)
     ).text();
     expect(html).not.toContain("oa-feedback");
-    // The comments control still ships — the surviving interaction channel.
-    expect(html).toContain("oa-cm-toggle");
+    expect(html).not.toContain("oa-cm-toggle");
+    expect(html).not.toContain("oa-cm-drawer");
   });
 });
 
