@@ -960,7 +960,7 @@ document.getElementById("oa-content").innerHTML=marked.parse(${jsonForInlineScri
 <html lang="en">
 <head>
 <meta charset="utf-8">
-${cspMeta}<meta name="viewport" content="width=device-width, initial-scale=1">
+${cspMeta}<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>${FRAME_RESET_CSS}${format === "markdown" ? MARKDOWN_CSS : ""}${FRAME_SHELL_CSS}${FRAME_ANNOTATIONS_CSS}</style>
 <script nonce="${nonce}">${FRAME_DB_SCRIPT}</script>
 <script nonce="${nonce}">${FRAME_CLIPBOARD_SCRIPT}</script>
@@ -2216,7 +2216,7 @@ export function hostShell(options: HostShellOptions): string {
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <title>${escapeHtml(title)} · ${escapeHtml(brand.name)} — ${escapeHtml(brand.tagline)}</title>
 <meta name="description" content="${escapeHtml(ogDescription)}">
@@ -3568,7 +3568,7 @@ form.addEventListener("submit",async function(event){
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <title>${escapeHtml(title)} · ${escapeHtml(brand.name)} — ${escapeHtml(brand.tagline)}</title>
 <meta name="description" content="${escapeHtml(ogDescription)}">
@@ -4730,7 +4730,7 @@ form.addEventListener("submit",async function(event){
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <title>Private page · ${escapeHtml(brand.name)}</title>
 <link rel="icon" href="${faviconDataUri("🔑")}">

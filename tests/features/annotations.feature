@@ -36,3 +36,12 @@ Feature: Whole-document drawing strokes, double-right-click quote comments, and 
     And when the viewer toggles the Eraser tool and drags across a stroke
     Then intersected strokes are removed as one undoable step and clicking an ink swatch switches back to Draw mode
     And the floating toolbar omits the SVG export button while keeping server drawingSvg and CLI --svg intact
+
+  Scenario: Phone-first draw bar adapts cleanly without horizontal overflow
+    Given a rendered artifact or scratchpad on a narrow touch phone viewport (375px to 402px)
+    When the viewer opens the page and activates Draw or Eraser mode
+    Then the floating draw dock stays within the viewport above env(safe-area-inset-bottom) with zero horizontal overflow
+    And desktop-only right-click hint text is hidden on touch devices
+    And Draw and Eraser modes lock touch scrolling while active and restore normal scroll when Done is tapped
+    And desktop viewports retain the single-row floating annotation pill unchanged
+
