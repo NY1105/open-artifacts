@@ -28,3 +28,11 @@ Feature: Whole-document drawing strokes, double-right-click quote comments, and 
     When an agent runs artifact.mjs annotations <id-or-url> with default output, --json, or --svg
     Then comments with quotes, section headings, and stroke summaries are printed
     And no bearer tokens, owner keys, or link passwords appear in stdout or stderr
+
+  Scenario: Undo, redo, and erase drawn strokes without hijacking text inputs
+    Given a rendered artifact with drawn ink strokes
+    When the viewer presses Cmd+Z or Cmd+Shift+Z outside editable inputs
+    Then the stroke history undoes or redoes cleanly and syncs with /api/artifacts/:id/annotations
+    And when the viewer toggles the Eraser tool and drags across a stroke
+    Then intersected strokes are removed as one undoable step and clicking an ink swatch switches back to Draw mode
+    And the floating toolbar omits the SVG export button while keeping server drawingSvg and CLI --svg intact
