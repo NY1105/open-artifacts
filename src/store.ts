@@ -15,6 +15,7 @@ import type {
   VersionMeta,
 } from "./domain";
 import { contentByteLength } from "./domain";
+import type { SealedContentKey } from "./key-wrap";
 import { generateId } from "./tokens";
 
 export interface ArtifactRecord extends ArtifactMeta {
@@ -129,6 +130,16 @@ export interface ArtifactStore {
   hasActiveOwnerKey(): Promise<boolean>;
   // Adds the owner's copy of the page key to one encrypted version.
   setOwnerWrap(id: string, version: number, wrap: OwnerWrap): Promise<boolean>;
+  // Stores/reads the server-sealed page content key (for scoped teammate unlock).
+  setContentKeyWrap(
+    id: string,
+    version: number,
+    wrap: SealedContentKey,
+  ): Promise<void>;
+  getContentKeyWrap(
+    id: string,
+    version: number,
+  ): Promise<SealedContentKey | null>;
   // Sets the owner's copy of the password, only while `version` is current
   // and encrypted (a later publish replaces or clears it).
   setOwnerPassword(
@@ -377,6 +388,15 @@ const SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_annotations_artifact_created
     ON annotations(artifact_id, created_at)`,
+  // Server-sealed per-version content keys for revocable teammate unlock.
+  `CREATE TABLE IF NOT EXISTS artifact_key_wraps (
+    artifact_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    iv TEXT NOT NULL,
+    wrapped_key TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (artifact_id, version)
+  )`,
 ];
 
 // Convention (#33): SCHEMA is the full current shape for fresh DBs; MIGRATIONS
@@ -494,6 +514,15 @@ const MIGRATIONS = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_annotations_artifact_created
     ON annotations(artifact_id, created_at)`,
+  // Server-sealed per-version content keys for revocable teammate unlock.
+  `CREATE TABLE IF NOT EXISTS artifact_key_wraps (
+    artifact_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    iv TEXT NOT NULL,
+    wrapped_key TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (artifact_id, version)
+  )`,
 ];
 
 // After the ALTERs above add columns to existing rows with empty defaults,
@@ -1167,6 +1196,9 @@ export class D1R2Store implements ArtifactStore {
       this.db.prepare("DELETE FROM handoffs WHERE artifact_id = ?").bind(id),
       this.db.prepare("DELETE FROM page_state WHERE artifact_id = ?").bind(id),
       this.db.prepare("DELETE FROM annotations WHERE artifact_id = ?").bind(id),
+      this.db
+        .prepare("DELETE FROM artifact_key_wraps WHERE artifact_id = ?")
+        .bind(id),
       this.db.prepare("DELETE FROM doc_numbers WHERE artifact_id = ?").bind(id),
     ]);
   }
@@ -1404,6 +1436,38 @@ export class D1R2Store implements ArtifactStore {
       customMetadata: object.customMetadata,
     });
     return true;
+  }
+
+  async setContentKeyWrap(
+    id: string,
+    version: number,
+    wrap: SealedContentKey,
+  ): Promise<void> {
+    await ensureSchema(this.db);
+    await this.db
+      .prepare(
+        `INSERT INTO artifact_key_wraps (artifact_id, version, iv, wrapped_key, created_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(artifact_id, version)
+         DO UPDATE SET iv = excluded.iv, wrapped_key = excluded.wrapped_key, created_at = excluded.created_at`,
+      )
+      .bind(id, version, wrap.iv, wrap.wrappedKey, new Date().toISOString())
+      .run();
+  }
+
+  async getContentKeyWrap(
+    id: string,
+    version: number,
+  ): Promise<SealedContentKey | null> {
+    await ensureSchema(this.db);
+    const row = await this.db
+      .prepare(
+        "SELECT iv, wrapped_key FROM artifact_key_wraps WHERE artifact_id = ? AND version = ?",
+      )
+      .bind(id, version)
+      .first<{ iv: string; wrapped_key: string }>();
+    if (row === null) return null;
+    return { iv: row.iv, wrappedKey: row.wrapped_key };
   }
 
   async setOwnerPassword(

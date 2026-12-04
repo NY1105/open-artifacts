@@ -11,6 +11,7 @@ import {
   validateOwnerWrap,
   validateUpdate,
 } from "./domain";
+import { sealContentKey, validateTeamKeyBase64 } from "./key-wrap";
 import { broadcastVersionIfLive } from "./live-api";
 import {
   parseStateMode,
@@ -41,6 +42,9 @@ export type Bindings = Env & {
   PUBLIC_URL?: string;
   // SHA-256 (hex) of the owner access key (src/keys.ts). Unset: no owner key.
   OWNER_KEY_SHA256?: string;
+  // Server-held secret (32 random bytes base64) used to seal per-artifact
+  // AES-256 content keys for revocable teammate unlock (src/key-wrap.ts).
+  CONTENT_KEY_WRAP_SECRET?: string;
   // Workers rate-limit binding for wrong access keys (wrangler.jsonc).
   KEY_LIMITER?: RateLimit;
   // Workers rate-limit binding for page-state writes from visitors
@@ -193,6 +197,23 @@ export function parseVersionParam(
 
 export const api = new Hono<AppContext>();
 
+function extractTeamKey(
+  body: Record<string, unknown>,
+):
+  | { present: false }
+  | { present: true; ok: true; bytes: Uint8Array }
+  | { present: true; ok: false; error: string } {
+  const enc =
+    body.encrypted && typeof body.encrypted === "object"
+      ? (body.encrypted as Record<string, unknown>)
+      : null;
+  const raw = body.teamKey !== undefined ? body.teamKey : enc?.teamKey;
+  if (raw === undefined || raw === null) return { present: false };
+  const checked = validateTeamKeyBase64(raw);
+  if (!checked.ok) return { present: true, ok: false, error: checked.error };
+  return { present: true, ok: true, bytes: checked.bytes };
+}
+
 // A key-gated page (visibility org or private) that also has a password can
 // never open in a browser: the key page cannot decrypt and the password page
 // is never served without a key. Refuse the pair everywhere it can be made:
@@ -215,6 +236,7 @@ async function publishToChannel(
   input: CreateInput,
   channel: string,
   state: StateMode | null | undefined,
+  teamKeyBytes: Uint8Array | null = null,
 ): Promise<Response> {
   if (gatedWithPassword(record.visibility, input.encrypted !== null)) {
     return c.json({ error: GATE_AND_PASSWORD_ERROR }, 400);
@@ -237,6 +259,19 @@ async function publishToChannel(
     });
     if (typeof result === "number") {
       if (state !== undefined) await store.setStateMode(snapshot.id, state);
+      if (teamKeyBytes !== null && input.encrypted !== null) {
+        const secret = c.env.CONTENT_KEY_WRAP_SECRET?.trim() ?? "";
+        if (secret !== "") {
+          const sealed = await sealContentKey(
+            secret,
+            snapshot.id,
+            result,
+            input.encrypted.salt,
+            teamKeyBytes,
+          );
+          await store.setContentKeyWrap(snapshot.id, result, sealed);
+        }
+      }
       await broadcastVersionIfLive(c, snapshot.id, result);
       return c.json({
         id: snapshot.id,
@@ -293,6 +328,23 @@ api.post("/artifacts", async (c) => {
   if (gatedWithPassword(grant.visibility, parsed.value.encrypted !== null)) {
     return c.json({ error: GATE_AND_PASSWORD_ERROR }, 400);
   }
+  const teamKey = extractTeamKey(body);
+  if (teamKey.present) {
+    if (!teamKey.ok) return c.json({ error: teamKey.error }, 400);
+    if (parsed.value.encrypted === null) {
+      return c.json(
+        { error: "teamKey requires a password-protected artifact" },
+        400,
+      );
+    }
+    if ((c.env.CONTENT_KEY_WRAP_SECRET?.trim() ?? "") === "") {
+      return c.json(
+        { error: "team key unlock is not configured on this server" },
+        503,
+      );
+    }
+  }
+  const teamKeyBytes = teamKey.present && teamKey.ok ? teamKey.bytes : null;
   const state = parseStateMode(body.state);
   if (!state.ok) return c.json({ error: STATE_MODE_ERROR }, 400);
 
@@ -319,6 +371,7 @@ api.post("/artifacts", async (c) => {
         parsed.value,
         channelRaw,
         state.value,
+        teamKeyBytes,
       );
     }
   }
@@ -351,9 +404,21 @@ api.post("/artifacts", async (c) => {
       parsed.value,
       channelRaw,
       state.value,
+      teamKeyBytes,
     );
   }
   if (state.value) await store.setStateMode(id, state.value);
+  if (teamKeyBytes !== null && parsed.value.encrypted !== null) {
+    const secret = c.env.CONTENT_KEY_WRAP_SECRET?.trim() ?? "";
+    const sealed = await sealContentKey(
+      secret,
+      id,
+      1,
+      parsed.value.encrypted.salt,
+      teamKeyBytes,
+    );
+    await store.setContentKeyWrap(id, 1, sealed);
+  }
 
   // Indirect access so TS does not statically resolve the check to always-true
   // when the deploy's generated Env types LIVE_DO as required (coda0). The
@@ -403,6 +468,22 @@ api.put("/artifacts/:id", async (c) => {
   ) {
     return c.json({ error: GATE_AND_PASSWORD_ERROR }, 400);
   }
+  const teamKey = extractTeamKey(body);
+  if (teamKey.present) {
+    if (!teamKey.ok) return c.json({ error: teamKey.error }, 400);
+    if (parsed.value.encrypted === null) {
+      return c.json(
+        { error: "teamKey requires a password-protected version" },
+        400,
+      );
+    }
+    if ((c.env.CONTENT_KEY_WRAP_SECRET?.trim() ?? "") === "") {
+      return c.json(
+        { error: "team key unlock is not configured on this server" },
+        503,
+      );
+    }
+  }
   const state = parseStateMode(body.state);
   if (!state.ok) return c.json({ error: STATE_MODE_ERROR }, 400);
   const stateError = stateRefusal(
@@ -439,6 +520,17 @@ api.put("/artifacts/:id", async (c) => {
   }
   if (state.value !== undefined) {
     await store.setStateMode(auth.record.id, state.value);
+  }
+  if (teamKey.present && teamKey.ok && parsed.value.encrypted !== null) {
+    const secret = c.env.CONTENT_KEY_WRAP_SECRET?.trim() ?? "";
+    const sealed = await sealContentKey(
+      secret,
+      auth.record.id,
+      result,
+      parsed.value.encrypted.salt,
+      teamKey.bytes,
+    );
+    await store.setContentKeyWrap(auth.record.id, result, sealed);
   }
   // Tell staying viewers a new version landed so the host reloads in place.
   // No-ops when the deploy did not bind LIVE_DO.
@@ -743,10 +835,20 @@ api.patch("/artifacts/:id", async (c) => {
     return c.json({ error: "request body must be JSON" }, 400);
   }
 
-  // { ownerWrap?, ownerPassword?, version }: add the owner's copy of the page
-  // key to one encrypted version, and/or of the password to the current one
-  // (the CLI's one-time wrap-passwords command). Ciphertext only.
-  if (body.ownerWrap !== undefined || body.ownerPassword !== undefined) {
+  const teamKey = extractTeamKey(body);
+  if (teamKey.present && !teamKey.ok) {
+    return c.json({ error: teamKey.error }, 400);
+  }
+
+  // { ownerWrap?, ownerPassword?, teamKey?, version }: add the owner's copy of
+  // the page key/password or seal the page content key for scoped teammate unlock.
+  if (
+    body.ownerWrap !== undefined ||
+    body.ownerPassword !== undefined ||
+    (teamKey.present &&
+      body.visibility === undefined &&
+      body.orgId === undefined)
+  ) {
     const wrap =
       body.ownerWrap === undefined ? null : validateOwnerWrap(body.ownerWrap);
     if (wrap && !wrap.ok) return c.json({ error: wrap.error }, 400);
@@ -755,7 +857,10 @@ api.patch("/artifacts/:id", async (c) => {
         ? null
         : validateOwnerPassword(body.ownerPassword);
     if (copy && !copy.ok) return c.json({ error: copy.error }, 400);
-    const version = body.version;
+    const version =
+      body.version === undefined && teamKey.present
+        ? record.currentVersion
+        : body.version;
     if (
       typeof version !== "number" ||
       !Number.isInteger(version) ||
@@ -773,15 +878,40 @@ api.patch("/artifacts/:id", async (c) => {
     if (copy && !(await store.setOwnerPassword(id, version, copy.value))) {
       return c.json({ error: "that version is not password-protected" }, 400);
     }
+    if (teamKey.present && teamKey.ok) {
+      const secret = c.env.CONTENT_KEY_WRAP_SECRET?.trim() ?? "";
+      if (secret === "") {
+        return c.json(
+          { error: "team key unlock is not configured on this server" },
+          503,
+        );
+      }
+      const content = await store.getContent(id, version);
+      if (content === null || content.encrypted === null) {
+        return c.json({ error: "that version is not password-protected" }, 400);
+      }
+      const sealed = await sealContentKey(
+        secret,
+        id,
+        version,
+        content.encrypted.salt,
+        teamKey.bytes,
+      );
+      await store.setContentKeyWrap(id, version, sealed);
+    }
     return c.json({
       id,
       version,
       ...(wrap ? { ownerWrap: true } : {}),
       ...(copy ? { ownerPassword: true } : {}),
+      ...(teamKey.present ? { teamKey: true } : {}),
     });
   }
 
-  const v = validateVisibility(body.visibility);
+  const v =
+    body.visibility === undefined && body.orgId !== undefined
+      ? record.visibility
+      : validateVisibility(body.visibility);
   if (!v) {
     return c.json({ error: "visibility must be private, org, or public" }, 400);
   }
@@ -807,6 +937,42 @@ api.patch("/artifacts/:id", async (c) => {
     return c.json({ error: GATE_AND_PASSWORD_ERROR }, 400);
   }
 
+  let teamKeySealed = false;
+  if (teamKey.present && teamKey.ok) {
+    const secret = c.env.CONTENT_KEY_WRAP_SECRET?.trim() ?? "";
+    if (secret === "") {
+      return c.json(
+        { error: "team key unlock is not configured on this server" },
+        503,
+      );
+    }
+    const targetVersion =
+      typeof body.version === "number" &&
+      Number.isInteger(body.version) &&
+      body.version >= 1 &&
+      body.version <= record.currentVersion
+        ? body.version
+        : record.currentVersion;
+    const content = await store.getContent(id, targetVersion);
+    if (content === null || content.encrypted === null) {
+      return c.json({ error: "that version is not password-protected" }, 400);
+    }
+    const sealed = await sealContentKey(
+      secret,
+      id,
+      targetVersion,
+      content.encrypted.salt,
+      teamKey.bytes,
+    );
+    await store.setContentKeyWrap(id, targetVersion, sealed);
+    teamKeySealed = true;
+  }
+
   await store.updateVisibility(id, v, orgId);
-  return c.json({ id, visibility: v, orgId: nextOrg });
+  return c.json({
+    id,
+    visibility: v,
+    orgId: nextOrg,
+    ...(teamKeySealed ? { teamKey: true } : {}),
+  });
 });
