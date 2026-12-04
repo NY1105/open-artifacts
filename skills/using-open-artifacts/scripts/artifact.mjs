@@ -2,19 +2,20 @@
 // Open Artifacts publishing CLI. Zero dependencies; requires Node >= 22.
 // Used by the "artifacts" agent skill; also usable by humans.
 
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
-import { homedir, constants as osConstants } from "node:os";
+import { homedir, constants as osConstants, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
@@ -2502,6 +2503,409 @@ async function commandState(sub, rest, flags) {
   printOut(JSON.stringify(out, null, 2));
 }
 
+function parseArtifactTarget(target, flags) {
+  let id = target;
+  let apiUrl = null;
+  let version = flags.v ?? null;
+  if (/^https?:\/\//i.test(target)) {
+    let u;
+    try {
+      u = new URL(target);
+    } catch {
+      fail(`invalid artifact URL: ${target}`);
+    }
+    const pwMatch = /^#pw=(.*)$/.exec(u.hash);
+    if (pwMatch?.[1]) {
+      try {
+        rememberSecret(decodeURIComponent(pwMatch[1]));
+      } catch {
+        rememberSecret(pwMatch[1]);
+      }
+    }
+    const pathMatch =
+      /^\/a\/([A-Za-z0-9_-]+)\/?$/.exec(u.pathname) ??
+      /^\/api\/artifacts\/([A-Za-z0-9_-]+)(?:\/annotations)?\/?$/.exec(
+        u.pathname,
+      );
+    if (!pathMatch) {
+      fail(`could not extract artifact id from URL: ${u.origin}${u.pathname}`);
+    }
+    id = pathMatch[1];
+    apiUrl = flags.api ? flags.api.replace(/\/+$/, "") : u.origin;
+    if (!version && u.searchParams.get("v")) {
+      version = u.searchParams.get("v");
+    }
+  } else {
+    apiUrl = loadConfig(flags).apiUrl;
+  }
+  return { id, apiUrl, version };
+}
+
+function findChromeBinary() {
+  const candidates = [
+    process.env.OPEN_ARTIFACTS_CHROME,
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+  ].filter(Boolean);
+  for (const bin of candidates) {
+    if (existsSync(bin)) return bin;
+  }
+  for (const name of ["google-chrome", "chromium", "chromium-browser"]) {
+    const res = spawnSync("which", [name], { encoding: "utf8" });
+    if (res.status === 0 && res.stdout.trim()) return res.stdout.trim();
+  }
+  return null;
+}
+
+async function renderAnnotatedPng(
+  pageUrl,
+  outPath,
+  ownerHeaderVal,
+  minHeight = 900,
+) {
+  const chromeBin = findChromeBinary();
+  if (!chromeBin) {
+    fail(
+      "could not find Chrome/Chromium for --render (set OPEN_ARTIFACTS_CHROME or use --svg <out.svg>)",
+    );
+  }
+  const userDataDir = mkdtempSync(join(tmpdir(), "oa-render-"));
+  const proc = spawn(
+    chromeBin,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--remote-debugging-port=0",
+      "--window-size=1280,900",
+      `--user-data-dir=${userDataDir}`,
+      "about:blank",
+    ],
+    { stdio: ["ignore", "ignore", "pipe"] },
+  );
+  let ws = null;
+  try {
+    const wsUrl = await new Promise((resolveUrl, rejectUrl) => {
+      let buf = "";
+      const timer = setTimeout(
+        () => rejectUrl(new Error("timed out waiting for Chrome DevTools")),
+        15000,
+      );
+      proc.stderr.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) {
+          clearTimeout(timer);
+          resolveUrl(m[1]);
+        }
+      });
+      proc.once("exit", (code) => {
+        clearTimeout(timer);
+        rejectUrl(new Error(`Chrome exited early (${code ?? "signal"})`));
+      });
+    });
+
+    const httpBase = wsUrl
+      .replace(/^ws:\/\//, "http://")
+      .replace(/\/devtools\/browser\/.*$/, "");
+    const targetsRes = await fetch(`${httpBase}/json/list`);
+    const targets = await targetsRes.json();
+    const pageTarget =
+      targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl) ??
+      targets[0];
+    if (!pageTarget?.webSocketDebuggerUrl) {
+      throw new Error("no inspectable page target in Chrome");
+    }
+
+    ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+    await new Promise((res, rej) => {
+      ws.addEventListener("open", res, { once: true });
+      ws.addEventListener(
+        "error",
+        () => rej(new Error("CDP WebSocket error")),
+        {
+          once: true,
+        },
+      );
+    });
+
+    let cdpId = 0;
+    const inflight = new Map();
+    ws.addEventListener("message", (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.id && inflight.has(msg.id)) {
+        const p = inflight.get(msg.id);
+        inflight.delete(msg.id);
+        if (msg.error) p.reject(new Error(msg.error.message ?? "CDP error"));
+        else p.resolve(msg.result);
+      }
+    });
+    const send = (method, params = {}) =>
+      new Promise((res, rej) => {
+        const id = ++cdpId;
+        inflight.set(id, { resolve: res, reject: rej });
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+
+    await send("Page.enable");
+    await send("Runtime.enable");
+    if (ownerHeaderVal) {
+      await send("Network.enable");
+      await send("Network.setExtraHTTPHeaders", {
+        headers: { "x-oa-key": ownerHeaderVal },
+      });
+    }
+    await send("Page.navigate", { url: pageUrl });
+
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      const check = await send("Runtime.evaluate", {
+        expression: `(() => {
+          const f = document.getElementById("oa-frame");
+          return Boolean(f && (f.hasAttribute("data-ready") || f.style.display === "block"));
+        })()`,
+        returnByValue: true,
+      });
+      if (check?.result?.value === true) break;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    // Give annotations relay + ResizeObserver a brief tick to finish rendering.
+    await new Promise((r) => setTimeout(r, 500));
+
+    const captureHeight = Math.min(
+      16000,
+      Math.max(900, Math.ceil(minHeight) + 80),
+    );
+    if (captureHeight > 900) {
+      await send("Emulation.setDeviceMetricsOverride", {
+        width: 1280,
+        height: captureHeight,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await new Promise((r) => setTimeout(r, 250));
+    }
+
+    const shot = await send("Page.captureScreenshot", {
+      format: "png",
+      captureBeyondViewport: true,
+    });
+    const targetPath = resolve(outPath);
+    mkdirSync(dirname(targetPath), { recursive: true });
+    writeFileSync(targetPath, Buffer.from(shot.data, "base64"));
+    return targetPath;
+  } finally {
+    try {
+      ws?.close();
+    } catch {}
+    try {
+      proc.kill("SIGTERM");
+    } catch {}
+    await new Promise((done) => {
+      if (proc.exitCode !== null || proc.killed) {
+        setTimeout(done, 150);
+        return;
+      }
+      const t = setTimeout(done, 1000);
+      proc.once("exit", () => {
+        clearTimeout(t);
+        done();
+      });
+    });
+    try {
+      rmSync(userDataDir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+function formatAnnotationsText(data) {
+  const lines = [];
+  const headerTitle = data.title ? ` — ${data.title}` : "";
+  lines.push(
+    `Annotations for ${data.artifactId} (v${data.version ?? 1})${headerTitle}`,
+  );
+  if (data.updatedAt) lines.push(`Updated: ${data.updatedAt}`);
+
+  const comments = Array.isArray(data.comments) ? data.comments : [];
+  const strokes = Array.isArray(data.strokes) ? data.strokes : [];
+
+  if (comments.length === 0 && strokes.length === 0) {
+    lines.push("");
+    lines.push("No annotations yet.");
+    return lines.join("\n");
+  }
+
+  lines.push("");
+  lines.push(`Comments (${comments.length}):`);
+  if (comments.length === 0) {
+    lines.push("  (none)");
+  } else {
+    comments.forEach((cm, i) => {
+      const sec = cm.section ? `[${cm.section}] ` : "";
+      const quotePart = cm.quote ? `"${cm.quote}"` : "(pinned note)";
+      lines.push(`  ${i + 1}. ${sec}${quotePart}`);
+      lines.push(`     Comment: ${cm.text}`);
+      const authorPart = cm.author ? ` · by ${cm.author}` : "";
+      lines.push(
+        `     At: (${cm.x}, ${cm.y})${authorPart} · ${cm.createdAt ?? ""}`.trimEnd(),
+      );
+    });
+  }
+
+  lines.push("");
+  lines.push(
+    `Drawings (${strokes.length} stroke${strokes.length === 1 ? "" : "s"}):`,
+  );
+  if (strokes.length === 0) {
+    lines.push("  (none)");
+  } else {
+    strokes.forEach((st, i) => {
+      const sec = st.section ? `[${st.section}] ` : "";
+      const pts = Array.isArray(st.points) ? st.points.length : 0;
+      const bb = st.bbox ?? { x: 0, y: 0, width: 0, height: 0 };
+      lines.push(
+        `  ${i + 1}. ${sec}color=${st.color} width=${st.width} points=${pts} bbox=(${bb.x}, ${bb.y}, ${bb.width}x${bb.height}) · ${st.createdAt ?? ""}`.trimEnd(),
+      );
+    });
+  }
+
+  return lines.join("\n");
+}
+
+async function commandAnnotations(target, flags) {
+  if (!target) fail("annotations requires an artifact id or URL");
+  const { id, apiUrl, version } = parseArtifactTarget(target, flags);
+  const query = version ? `?v=${encodeURIComponent(version)}` : "";
+  const url = `${apiUrl}/api/artifacts/${encodeURIComponent(id)}/annotations${query}`;
+
+  const projectCfg = {
+    ...readConfigFile(CONFIG.shared),
+    ...readConfigFile(CONFIG.local),
+  };
+  const globalCfg = readConfigFile(GLOBAL_CONFIG());
+  const rawConfiguredUrl =
+    flags.api ||
+    process.env.OPEN_ARTIFACTS_URL ||
+    projectCfg.apiUrl ||
+    globalCfg.apiUrl ||
+    null;
+  let configuredOrigin = null;
+  if (rawConfiguredUrl) {
+    try {
+      configuredOrigin = new URL(rawConfiguredUrl).origin;
+    } catch {}
+  }
+  const targetOrigin = new URL(url).origin;
+  const sameConfiguredOrigin =
+    configuredOrigin !== null && configuredOrigin === targetOrigin;
+
+  const token =
+    flags.token || sameConfiguredOrigin
+      ? (resolveAuthToken(flags) ?? writeToken(id, flags))
+      : null;
+
+  const ownerHostFile = OWNER_KEY_HOST_FILE();
+  const recordedOwnerUrl = existsSync(ownerHostFile)
+    ? readFileSync(ownerHostFile, "utf8").trim()
+    : null;
+  const ownerAllowedHost = recordedOwnerUrl
+    ? hostOf(recordedOwnerUrl)
+    : typedHost(flags);
+  const rawOwnerCandidate =
+    ownerAllowedHost && ownerAllowedHost === hostOf(url)
+      ? ownerKeyIfAny()
+      : null;
+  const rawOwner = rawOwnerCandidate
+    ? bindSecret(rawOwnerCandidate, ownerAllowedHost, "owner key")
+    : null;
+  const ownerHeader = rawOwnerCandidate
+    ? bindSecret(
+        await ownerHeaderKey(rawOwnerCandidate),
+        ownerAllowedHost,
+        "owner header key",
+      )
+    : null;
+
+  async function fetchAnnotations(keyHeaderValue) {
+    const headers = {};
+    if (token) headers.authorization = `Bearer ${token}`;
+    if (keyHeaderValue) headers["x-oa-key"] = keyHeaderValue;
+    let response;
+    try {
+      response = await secureFetch(url, { method: "GET", headers });
+    } catch (cause) {
+      fail(describeFetchError(url, cause));
+    }
+    const text = await response.text();
+    let json = {};
+    try {
+      json = text ? JSON.parse(text) : {};
+    } catch {
+      json = { error: text.slice(0, 200) };
+    }
+    return { status: response.status, json };
+  }
+
+  let res = await fetchAnnotations(ownerHeader);
+  if (
+    (res.status === 401 || res.status === 403 || res.status === 404) &&
+    rawOwner &&
+    ownerHeader &&
+    rawOwner !== ownerHeader
+  ) {
+    res = await fetchAnnotations(rawOwner);
+  }
+  if (res.status !== 200) {
+    fail(
+      `annotations failed (${res.status}): ${res.json.error ?? "unknown error"}`,
+    );
+  }
+
+  const data = res.json;
+  const emitNote = flags.json ? printErr : printOut;
+
+  if (flags.svg) {
+    const svgPath = resolve(flags.svg);
+    mkdirSync(dirname(svgPath), { recursive: true });
+    const svgContent =
+      typeof data.drawingSvg === "string" && data.drawingSvg.length > 0
+        ? data.drawingSvg
+        : '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600"></svg>';
+    writeFileSync(svgPath, svgContent, "utf8");
+    emitNote(`saved SVG: ${svgPath}`);
+  }
+
+  if (flags.render) {
+    const pageUrl = `${apiUrl}/a/${encodeURIComponent(id)}${query}`;
+    const maxDocH = Math.max(
+      900,
+      ...(Array.isArray(data.strokes)
+        ? data.strokes.map((s) => Number(s.docHeight) || 0)
+        : []),
+      ...(Array.isArray(data.comments)
+        ? data.comments.map((c) => Number(c.docHeight) || 0)
+        : []),
+    );
+    const pngPath = await renderAnnotatedPng(
+      pageUrl,
+      flags.render,
+      ownerHeader,
+      maxDocH,
+    );
+    emitNote(`saved PNG: ${pngPath}`);
+  }
+
+  if (flags.json) {
+    printOut(JSON.stringify(data, null, 2));
+  } else {
+    printOut(formatAnnotationsText(data));
+  }
+}
+
 async function commandKeys(sub, rest, flags) {
   if (sub === "owner-init") {
     const path = OWNER_KEY_FILE();
@@ -2862,6 +3266,9 @@ commands:
   list                 list artifacts in the manifest
   show <id>            print the current published content (decrypts locally
                        for encrypted artifacts using the stored password)
+  annotations <id-or-url> [--json] [--svg <out.svg>] [--render <out.png>]
+                       read comments (with quoted text and section heading) and
+                       freehand drawings from an artifact; export SVG or PNG
   delete <id>          delete an artifact from the server and manifest
   install-hook         add a Claude Code Stop hook that runs status --hook
   login [--provider google|github]
@@ -2914,7 +3321,10 @@ options:
   --port <n>           (login) loopback callback port (default: ephemeral)
   --force              overwrite on version conflict
   --live               (update) replace the current version without creating a new one
-  --v <n>              (show) view a specific version's content
+  --v <n>              (show/annotations) view a specific version
+  --json               (annotations) emit machine-readable JSON
+  --svg <path>         (annotations) write the drawing overlay SVG to a file
+  --render <path>      (annotations) render the annotated artifact page to PNG
   --hook               (status) emit Claude Code hook JSON instead of text
   --ack-timeout <ms>   (live --watch/--wait-ack) max wait for an event's done
                        reply before continuing; default 600000, 0 disables
@@ -2969,6 +3379,9 @@ async function main() {
       "ack-poll": { type: "string" },
       prefix: { type: "string" },
       "if-version": { type: "string" },
+      json: { type: "boolean" },
+      svg: { type: "string" },
+      render: { type: "string" },
       help: { type: "boolean" },
     },
   });
@@ -3026,6 +3439,10 @@ async function main() {
     case "show":
       if (!rest[0]) fail("show requires an artifact id");
       await commandShow(rest[0], flags);
+      break;
+    case "annotations":
+      if (!rest[0]) fail("annotations requires an artifact id or URL");
+      await commandAnnotations(rest[0], flags);
       break;
     case "install-hook":
       commandInstallHook();
