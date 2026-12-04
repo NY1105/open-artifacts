@@ -3787,44 +3787,115 @@ const DIRECTORY_CSS = `
 .oa-dir-team-pop-in button:disabled{opacity:.55;cursor:wait}
 .oa-dir-team-err{flex-basis:100%;color:var(--oa-danger);font-size:.7rem;line-height:1.35}
 .oa-dir-team-err:empty{display:none}
-.oa-keys-modal{position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:1rem;background:color-mix(in oklab,var(--oa-fg),transparent 65%);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px)}
+.oa-keys-modal{position:fixed;inset:0;z-index:2147483647;display:flex;align-items:flex-start;justify-content:center;padding:min(12vh,6rem) 1rem 1rem;background:color-mix(in oklab,#000,transparent 70%)}
 .oa-keys-modal[hidden]{display:none}
-.oa-keys-dialog{width:100%;max-width:36rem;max-height:calc(100dvh - 2rem);overflow-y:auto;padding:1.25rem 1.35rem;border:1px solid var(--oa-border);border-radius:10px;background:var(--oa-bg);color:var(--oa-fg);box-shadow:0 12px 36px -4px rgb(0 0 0/.28)}
-.oa-keys-head{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.9rem}
-.oa-keys-head h2{margin:0;font-size:1rem;font-weight:600}
-.oa-keys-close{width:28px;height:28px;border:1px solid var(--oa-border);border-radius:6px;background:var(--oa-surface);color:var(--oa-fg);font:inherit;font-size:1rem;line-height:1;cursor:pointer}
-.oa-keys-desc{margin:0 0 1rem;color:var(--oa-muted);font-size:.78rem;line-height:1.5}
-.oa-keys-form{display:grid;grid-template-columns:1fr 1fr;gap:.6rem;padding:.85rem;border:1px solid var(--oa-border);border-radius:8px;background:var(--oa-surface);margin-bottom:1rem}
-.oa-keys-field{display:flex;flex-direction:column;gap:.25rem}
-.oa-keys-field-full{grid-column:1 / -1}
-.oa-keys-field label{font-size:.72rem;font-weight:600;color:var(--oa-fg)}
-.oa-keys-field input,.oa-keys-field select{height:30px;padding:0 .55rem;border:1px solid var(--oa-border);border-radius:6px;background:var(--oa-bg);color:var(--oa-fg);font:inherit;font-size:.78rem}
-.oa-keys-field input:focus-visible,.oa-keys-field select:focus-visible{outline:none;border-color:var(--oa-accent);box-shadow:var(--oa-focus-ring)}
-.oa-keys-submit{grid-column:1 / -1;height:32px;border:0;border-radius:6px;background:var(--oa-accent);color:var(--oa-accent-on);font:inherit;font-size:.8rem;font-weight:600;cursor:pointer}
-.oa-keys-submit:disabled{opacity:.6;cursor:wait}
-.oa-keys-form-err{grid-column:1 / -1;color:var(--oa-danger);font-size:.75rem}
-.oa-keys-form-err:empty{display:none}
-.oa-mint-result{margin-bottom:1rem;padding:.75rem .85rem;border:1px solid color-mix(in oklab,var(--oa-accent),var(--oa-border) 45%);border-radius:8px;background:color-mix(in oklab,var(--oa-accent),var(--oa-bg) 93%)}
+.oa-keys-dialog{--k-line:color-mix(in oklab,var(--oa-border),var(--oa-fg) 4%);--k-ok:oklch(0.62 0.15 152);width:100%;max-width:38rem;max-height:calc(100dvh - min(12vh,6rem) - 1rem);display:flex;flex-direction:column;border:1px solid var(--k-line);border-radius:12px;background:var(--oa-bg);color:var(--oa-fg);font-size:.8125rem;line-height:1.45;box-shadow:0 1px 2px rgb(0 0 0/.06),0 16px 40px -8px rgb(0 0 0/.24);overflow:hidden}
+@media (prefers-reduced-motion:no-preference){.oa-keys-dialog{animation:oa-keys-in .18s cubic-bezier(.16,1,.3,1)}.oa-keys-form:not([hidden]),.oa-mint-result:not([hidden]){animation:oa-keys-reveal .2s cubic-bezier(.16,1,.3,1)}}
+@keyframes oa-keys-in{from{opacity:0;transform:translateY(6px) scale(.985)}}
+@keyframes oa-keys-reveal{from{opacity:0;transform:translateY(-4px)}}
+.oa-keys-head{display:flex;align-items:flex-start;gap:1rem;padding:1.1rem 1.25rem 1rem;border-bottom:1px solid var(--k-line)}
+.oa-keys-head-text{flex:1;min-width:0}
+.oa-keys-head h2{margin:0;font-size:.95rem;font-weight:600;letter-spacing:-.01em}
+.oa-keys-sub{margin:.2rem 0 0;color:var(--oa-muted);font-size:.78rem;text-wrap:pretty}
+.oa-keys-head-actions{display:flex;align-items:center;gap:.4rem;flex-shrink:0}
+.oa-keys-body{overflow-y:auto;overscroll-behavior:contain}
+.oa-keys-btn{display:inline-flex;align-items:center;justify-content:center;gap:.35rem;height:30px;padding:0 .75rem;border:1px solid var(--k-line);border-radius:7px;background:var(--oa-bg);color:var(--oa-fg);font:inherit;font-size:.78rem;font-weight:500;white-space:nowrap;cursor:pointer;transition:background .12s,border-color .12s,color .12s}
+@media (hover:hover) and (pointer:fine){.oa-keys-btn:hover{background:var(--oa-surface);border-color:color-mix(in oklab,var(--oa-fg),transparent 75%)}}
+.oa-keys-btn:focus-visible,.oa-keys-close:focus-visible,.oa-keys-x:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
+.oa-keys-btn:disabled{opacity:.55;cursor:default}
+.oa-keys-btn[hidden],.oa-keys-list-head[hidden]{display:none}
+.oa-keys-ink{border-color:var(--oa-fg);background:var(--oa-fg);color:var(--oa-bg)}
+@media (hover:hover) and (pointer:fine){.oa-keys-ink:hover{border-color:color-mix(in oklab,var(--oa-fg),var(--oa-bg) 18%);background:color-mix(in oklab,var(--oa-fg),var(--oa-bg) 18%)}}
+.oa-keys-ghost{border-color:transparent;background:transparent;color:var(--oa-muted)}
+@media (hover:hover) and (pointer:fine){.oa-keys-ghost:hover{border-color:transparent;color:var(--oa-fg)}}
+.oa-keys-close{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--oa-muted);cursor:pointer}
+@media (hover:hover) and (pointer:fine){.oa-keys-close:hover{background:var(--oa-surface);color:var(--oa-fg)}}
+.oa-keys-close svg,.oa-keys-x svg{display:block}
+.oa-mint-result{margin:1rem 1.25rem 0;padding:.85rem .9rem .9rem;border:1px solid var(--k-line);border-radius:10px;background:var(--oa-surface)}
 .oa-mint-result[hidden]{display:none}
-.oa-mint-note{margin:0 0 .45rem;font-size:.74rem;color:var(--oa-fg);font-weight:500}
-.oa-mint-code{display:block;padding:.45rem .6rem;margin-bottom:.5rem;border:1px solid var(--oa-border);border-radius:6px;background:var(--oa-bg);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.76rem;word-break:break-all;user-select:all}
+.oa-mint-top{display:flex;align-items:center;gap:.6rem;margin-bottom:.6rem}
+.oa-mint-title{flex:1;min-width:0;margin:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oa-mint-note{display:inline-flex;align-items:center;gap:.35rem;color:var(--oa-muted);font-size:.74rem;white-space:nowrap}
+.oa-mint-note::before{content:"";width:6px;height:6px;border-radius:50%;background:oklch(0.75 0.16 75)}
+.oa-keys-x{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex-shrink:0;padding:0;border:0;border-radius:6px;background:transparent;color:var(--oa-muted);cursor:pointer}
+@media (hover:hover) and (pointer:fine){.oa-keys-x:hover{background:color-mix(in oklab,var(--oa-fg),transparent 92%);color:var(--oa-fg)}}
+.oa-mint-code{display:block;padding:.6rem .7rem;margin-bottom:.65rem;border:1px solid var(--k-line);border-radius:7px;background:var(--oa-bg);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.78rem;line-height:1.5;letter-spacing:.01em;word-break:break-all;user-select:all}
 .oa-mint-actions{display:flex;flex-wrap:wrap;gap:.45rem}
-.oa-mint-actions button{height:26px;padding:0 .65rem;border:1px solid var(--oa-border);border-radius:6px;background:var(--oa-bg);color:var(--oa-fg);font:inherit;font-size:.73rem;font-weight:500;cursor:pointer}
-.oa-keys-section-title{margin:0 0 .5rem;font-size:.75rem;font-weight:600;color:var(--oa-muted);text-transform:uppercase;letter-spacing:.04em}
-.oa-keys-list{list-style:none;margin:0;padding:0;border:1px solid var(--oa-border);border-radius:8px}
-.oa-keys-list:empty{display:none}
-.oa-keys-list li{display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.6rem .75rem;font-size:.78rem}
-.oa-keys-list li+li{border-top:1px solid var(--oa-border)}
-.oa-keys-item-main{display:flex;flex-direction:column;gap:.2rem;min-width:0}
+.oa-keys-form{margin:1rem 1.25rem 0;border:1px solid var(--k-line);border-radius:10px}
+.oa-keys-form[hidden]{display:none}
+.oa-keys-form-body{display:flex;flex-direction:column;gap:1.1rem;padding:1rem}
+.oa-keys-field{display:flex;flex-direction:column;gap:.4rem;margin:0;padding:0;border:0;min-width:0}
+.oa-keys-field>label,.oa-keys-field>legend{padding:0;font-size:.74rem;font-weight:500;color:var(--oa-fg)}
+.oa-keys-field>legend{margin-bottom:.4rem}
+.oa-keys-hint{margin:0;color:var(--oa-muted);font-size:.74rem}
+.oa-keys-input,.oa-keys-tagbox{width:100%;min-height:34px;padding:0 .65rem;border:1px solid var(--k-line);border-radius:7px;background:var(--oa-bg);color:var(--oa-fg);font:inherit;font-size:.8125rem;transition:border-color .12s,box-shadow .12s}
+.oa-keys-input::placeholder,.oa-keys-tagbox input::placeholder{color:var(--oa-muted)}
+.oa-keys-input:focus-visible,.oa-keys-tagbox:focus-within{outline:none;border-color:color-mix(in oklab,var(--oa-fg),transparent 40%);box-shadow:0 0 0 3px color-mix(in oklab,var(--oa-fg),transparent 90%)}
+.oa-keys-seg{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;padding:2px;border:1px solid var(--k-line);border-radius:8px;background:var(--oa-surface)}
+.oa-keys-seg label,.oa-keys-chips label{position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;user-select:none}
+.oa-keys-seg input,.oa-keys-chips input{position:absolute;opacity:0;pointer-events:none}
+.oa-keys-seg label{height:28px;padding:0 .5rem;border-radius:6px;color:var(--oa-muted);font-weight:500;font-size:.78rem;transition:background .12s,color .12s,box-shadow .12s}
+@media (hover:hover) and (pointer:fine){.oa-keys-seg label:hover{color:var(--oa-fg)}}
+.oa-keys-seg label:has(:checked){background:var(--oa-bg);color:var(--oa-fg);box-shadow:0 1px 2px rgb(0 0 0/.1),0 0 0 1px var(--k-line)}
+.oa-keys-seg label:has(:focus-visible),.oa-keys-chips label:has(:focus-visible){box-shadow:var(--oa-focus-ring)}
+.oa-keys-chips{display:flex;flex-wrap:wrap;gap:.35rem}
+.oa-keys-chips label{height:28px;padding:0 .7rem;border:1px solid var(--k-line);border-radius:7px;color:var(--oa-muted);font-size:.78rem;font-weight:500;font-variant-numeric:tabular-nums;transition:background .12s,color .12s,border-color .12s}
+@media (hover:hover) and (pointer:fine){.oa-keys-chips label:hover{color:var(--oa-fg);border-color:color-mix(in oklab,var(--oa-fg),transparent 75%)}}
+.oa-keys-chips label:has(:checked){border-color:var(--oa-fg);background:var(--oa-fg);color:var(--oa-bg)}
+.oa-keys-tagbox{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem;padding:.25rem .3rem;cursor:text}
+.oa-keys-tagbox input{flex:1 1 6rem;min-width:4rem;height:24px;padding:0 .3rem;border:0;background:transparent;color:var(--oa-fg);font:inherit;font-size:.8125rem;outline:none}
+.oa-keys-tag{display:inline-flex;align-items:center;gap:.15rem;height:24px;padding:0 .2rem 0 .5rem;border-radius:5px;background:var(--oa-surface);border:1px solid var(--k-line);font-size:.76rem;font-weight:500}
+.oa-keys-tag .oa-keys-x{width:18px;height:18px;border-radius:4px}
+.oa-keys-sugg{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem}
+.oa-keys-sugg[hidden]{display:none}
+.oa-keys-sugg-label{color:var(--oa-muted);font-size:.72rem;margin-right:.15rem}
+.oa-keys-sugg button{height:24px;padding:0 .5rem;border:1px dashed var(--k-line);border-radius:5px;background:transparent;color:var(--oa-muted);font:inherit;font-size:.74rem;cursor:pointer;transition:color .12s,border-color .12s,background .12s}
+@media (hover:hover) and (pointer:fine){.oa-keys-sugg button:hover{border-style:solid;color:var(--oa-fg);background:var(--oa-surface)}}
+.oa-keys-sugg button:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
+.oa-keys-pages{display:flex;flex-direction:column;max-height:11rem;overflow-y:auto;border:1px solid var(--k-line);border-radius:7px}
+.oa-keys-pages label{display:flex;align-items:center;gap:.55rem;min-height:32px;padding:.3rem .65rem;cursor:pointer}
+.oa-keys-pages label+label{border-top:1px solid var(--k-line)}
+@media (hover:hover) and (pointer:fine){.oa-keys-pages label:hover{background:var(--oa-surface)}}
+.oa-keys-pages input{flex-shrink:0;margin:0;accent-color:var(--oa-fg)}
+.oa-keys-pages span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oa-keys-pages small{color:var(--oa-muted);font-size:.72rem;font-variant-numeric:tabular-nums;flex-shrink:0}
+.oa-keys-pages-empty{padding:.6rem .65rem;color:var(--oa-muted);font-size:.76rem}
+.oa-keys-form-foot{display:flex;align-items:center;justify-content:flex-end;gap:.5rem;padding:.7rem 1rem;border-top:1px solid var(--k-line);background:var(--oa-surface);border-radius:0 0 10px 10px}
+.oa-keys-form-err{margin-right:auto;color:var(--oa-danger);font-size:.76rem}
+.oa-keys-form-err:empty{display:none}
+.oa-keys-list-head{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem;padding:1.1rem 1.25rem .4rem}
+.oa-keys-list-title{margin:0;font-size:.74rem;font-weight:500;color:var(--oa-muted)}
+.oa-keys-count{color:var(--oa-muted);font-size:.72rem;font-variant-numeric:tabular-nums}
+.oa-keys-list{list-style:none;margin:0 0 .6rem;padding:0}
+.oa-keys-list li{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .75rem;padding:.7rem 1.25rem;border-top:1px solid var(--k-line)}
+.oa-keys-list li:first-child{border-top-color:transparent}
+.oa-keys-avatar{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;flex-shrink:0;border-radius:50%;background:var(--oa-surface);border:1px solid var(--k-line);font-size:.72rem;font-weight:600;color:var(--oa-fg);text-transform:uppercase}
+.oa-keys-item-main{flex:1 1 12rem;display:flex;flex-direction:column;gap:.2rem;min-width:0}
 .oa-keys-item-top{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem}
-.oa-keys-item-label{font-weight:600;color:var(--oa-fg)}
-.oa-keys-item-meta{font-size:.7rem;color:var(--oa-muted)}
-.oa-keys-badge{padding:.05rem .35rem;border:1px solid var(--oa-border);border-radius:4px;font-size:.66rem;color:var(--oa-fg)}
-.oa-keys-badge-revoked{border-color:color-mix(in oklab,var(--oa-danger),var(--oa-border) 50%);color:var(--oa-danger)}
-.oa-keys-revoke{flex-shrink:0;height:26px;padding:0 .55rem;border:1px solid color-mix(in oklab,var(--oa-danger),var(--oa-border) 50%);border-radius:6px;background:var(--oa-bg);color:var(--oa-danger);font:inherit;font-size:.72rem;font-weight:500;cursor:pointer}
-.oa-keys-revoke:disabled{opacity:.5;cursor:wait}
-.oa-keys-empty{margin:.5rem 0 0;color:var(--oa-muted);font-size:.78rem}
-@media (max-width:34rem){.oa-keys-form{grid-template-columns:1fr}}
+.oa-keys-item-label{font-weight:500;color:var(--oa-fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.oa-keys-item-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.15rem .45rem;font-size:.74rem;color:var(--oa-muted);font-variant-numeric:tabular-nums}
+.oa-keys-item-meta>span+span::before{content:"·";margin-right:.45rem;color:color-mix(in oklab,var(--oa-muted),transparent 40%)}
+.oa-keys-badge{display:inline-flex;align-items:center;height:20px;padding:0 .4rem;border-radius:5px;background:var(--oa-surface);border:1px solid var(--k-line);font-size:.7rem;font-weight:500;color:var(--oa-fg);white-space:nowrap}
+.oa-keys-badge-owner{background:transparent;border-color:color-mix(in oklab,var(--oa-fg),transparent 70%)}
+.oa-keys-state{display:inline-flex;align-items:center;gap:.3rem;font-size:.72rem;color:var(--oa-muted)}
+.oa-keys-state::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--k-ok)}
+.oa-keys-state-off{color:var(--oa-danger)}
+.oa-keys-state-off::before{background:var(--oa-danger)}
+.oa-keys-list li.oa-keys-dead .oa-keys-item-label,.oa-keys-list li.oa-keys-dead .oa-keys-avatar,.oa-keys-list li.oa-keys-dead .oa-keys-badge{opacity:.55}
+.oa-keys-row-actions{display:flex;align-items:center;gap:.35rem;margin-left:auto}
+.oa-keys-revoke{height:28px;padding:0 .6rem;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--oa-muted);font:inherit;font-size:.76rem;font-weight:500;cursor:pointer;transition:color .12s,background .12s,border-color .12s}
+@media (hover:hover) and (pointer:fine){.oa-keys-revoke:hover{color:var(--oa-danger);background:color-mix(in oklab,var(--oa-danger),transparent 92%)}}
+.oa-keys-revoke:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
+.oa-keys-confirm-q{color:var(--oa-fg);font-size:.76rem;white-space:nowrap}
+.oa-keys-danger{border-color:var(--oa-danger);background:var(--oa-danger);color:var(--oa-bg)}
+@media (hover:hover) and (pointer:fine){.oa-keys-danger:hover{border-color:color-mix(in oklab,var(--oa-danger),#000 12%);background:color-mix(in oklab,var(--oa-danger),#000 12%)}}
+.oa-keys-btn-sm{height:28px;padding:0 .6rem;font-size:.76rem}
+.oa-keys-empty{display:flex;flex-direction:column;align-items:flex-start;gap:.35rem;margin:.25rem 1.25rem 1.25rem;padding:1rem 1.1rem;border:1px dashed var(--k-line);border-radius:10px}
+.oa-keys-empty[hidden]{display:none}
+.oa-keys-empty strong{font-weight:500}
+.oa-keys-empty p{margin:0 0 .35rem;color:var(--oa-muted);font-size:.78rem;max-width:42ch;text-wrap:pretty}
+@media (max-width:30rem){.oa-keys-modal{padding:.5rem;align-items:flex-end}.oa-keys-dialog{max-height:calc(100dvh - 1rem)}.oa-keys-head{padding:1rem}.oa-mint-result,.oa-keys-form{margin-left:1rem;margin-right:1rem}.oa-keys-list-head,.oa-keys-list li{padding-left:1rem;padding-right:1rem}.oa-keys-empty{margin-left:1rem;margin-right:1rem}.oa-mint-top{flex-wrap:wrap}.oa-mint-note{order:3;flex-basis:100%}}
+@media (pointer:coarse){.oa-keys-btn,.oa-keys-close,.oa-keys-revoke,.oa-keys-btn-sm{min-height:40px}.oa-keys-seg label,.oa-keys-chips label{height:36px}}
 button.oa-dir-tag{font:inherit;font-size:.7rem;line-height:1.4;background:var(--oa-bg);cursor:pointer}
 button.oa-dir-tag:focus-visible{outline:none;border-color:var(--oa-accent);box-shadow:var(--oa-focus-ring)}
 .oa-dir-pop{display:none;position:absolute;top:100%;right:0;padding-top:.3rem}
@@ -3850,8 +3921,8 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
   var locked=$("oa-dir-locked"),list=$("oa-dir-list"),rows=$("oa-dir-rows"),count=$("oa-dir-count"),empty=$("oa-dir-empty");
   var q=$("oa-dir-q"),group=$("oa-dir-group"),lock=$("oa-dir-lock"),sort=$("oa-dir-sort");
   var keysBtn=$("oa-dir-keys-btn"),keysModal=$("oa-keys-modal"),keysClose=$("oa-keys-close");
-  var mintForm=$("oa-key-mint-form"),mintLabel=$("oa-mint-label"),mintScope=$("oa-mint-scope"),mintGroupsWrap=$("oa-mint-groups-wrap"),mintGroups=$("oa-mint-groups"),mintExpires=$("oa-mint-expires"),mintSubmit=$("oa-mint-submit"),mintErr=$("oa-mint-err");
-  var mintResult=$("oa-mint-result"),mintValue=$("oa-mint-value"),mintCopyBtn=$("oa-mint-copy"),mintInviteBtn=$("oa-mint-invite");
+  var mintForm=$("oa-key-mint-form"),mintLabel=$("oa-mint-label"),mintGroupsWrap=$("oa-mint-groups-wrap"),mintGroups=$("oa-mint-groups"),mintTagbox=$("oa-mint-tagbox"),mintSugg=$("oa-mint-sugg"),mintPagesWrap=$("oa-mint-pages-wrap"),mintPagesQ=$("oa-mint-pages-q"),mintPagesBox=$("oa-mint-pages"),mintAllHint=$("oa-mint-all-hint"),mintExpires=$("oa-mint-expires"),mintSubmit=$("oa-mint-submit"),mintErr=$("oa-mint-err");
+  var mintResult=$("oa-mint-result"),mintValue=$("oa-mint-value"),mintFor=$("oa-mint-for"),mintCopyBtn=$("oa-mint-copy"),mintInviteBtn=$("oa-mint-invite"),mintDismiss=$("oa-mint-dismiss"),keysNew=$("oa-keys-new"),keysEmptyNew=$("oa-keys-empty-new"),keysCount=$("oa-keys-count"),keysListHead=$("oa-keys-list-head");
   var keysList=$("oa-keys-list"),keysEmpty=$("oa-keys-empty"),teamSuggestions=$("oa-team-suggestions");
   var data=[],cut=0,isOwner=false,activeKey=null,lastMintedKey="",lastMintedLabel="";
   var GROUP_RE=/^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -3868,7 +3939,7 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
   }
   function copyText(btn,value,label){
     function say(t){btn.textContent=t;setTimeout(function(){btn.textContent=label},2000)}
-    try{navigator.clipboard.writeText(value).then(function(){say("Copied")},function(){say("Copy failed")})}catch(e){say("Copy failed")}
+    try{navigator.clipboard.writeText(value).then(function(){say("Copied ✓")},function(){say("Copy failed")})}catch(e){say("Copy failed")}
   }
   // Owner only: the API sends ownerPassword (ciphertext) for the owner key.
   // It opens with a key derived (HKDF) from the raw owner key saved on this
@@ -4063,73 +4134,204 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
     count.textContent=shown+" of "+data.length+" pages \\u00b7 "+(s==="asc"?"lowest number first":s==="desc"?"highest number first":"newest first")+(cut?" \\u00b7 list cut at "+cut+": older pages are not shown":"");
     empty.hidden=shown>0;
   }
+  var keyGroups=[],mintSel=[],mintPages={};
+  function keyHeaders(){return{"x-oa-key":activeKey||getKey()}}
+  function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+  function xIcon(size){var s=document.createElementNS("http://www.w3.org/2000/svg","svg");s.setAttribute("width",size);s.setAttribute("height",size);s.setAttribute("viewBox","0 0 16 16");s.setAttribute("aria-hidden","true");var p=document.createElementNS("http://www.w3.org/2000/svg","path");p.setAttribute("d","M4 4l8 8M12 4l-8 8");p.setAttribute("stroke","currentColor");p.setAttribute("stroke-width","1.5");p.setAttribute("stroke-linecap","round");s.appendChild(p);return s}
   async function loadKeysList(){
     if(!isOwner||!keysList)return;
-    var res=await fetch("/api/keys",{headers:{"x-oa-key":activeKey||getKey()},cache:"no-store"});
+    var res=await fetch("/api/keys",{headers:keyHeaders(),cache:"no-store"});
     if(!res.ok)return;
     var body=await res.json();
-    var list=body.keys||[];
+    var list=body.keys||[],seen={},active=0,off=0;
+    function dead(k){return !!k.revokedAt||!!(k.expiresAt&&Date.parse(k.expiresAt)<=Date.now())}
+    // Live keys first; the server order stays inside each half.
+    list=list.filter(function(k){return !dead(k)}).concat(list.filter(dead));
     keysList.textContent="";
-    if(keysEmpty)keysEmpty.hidden=list.length>0;
     list.forEach(function(k){
-      var li=document.createElement("li");
+      if(k.scope&&k.scope.groups)k.scope.groups.forEach(function(g){seen[g]=1});
+      var isDead=dead(k);
+      if(isDead)off++;else active++;
+      var li=el("li",isDead?"oa-keys-dead":"");
       li.setAttribute("data-key-id",k.id);
-      var main=document.createElement("div");main.className="oa-keys-item-main";
-      var top=document.createElement("div");top.className="oa-keys-item-top";
-      top.appendChild(span("oa-keys-item-label",k.label));
-      top.appendChild(span("oa-keys-badge",k.role==="owner"?"Owner":"Teammate"));
+      var av=el("span","oa-keys-avatar",(k.label||"?").trim().charAt(0)||"?");av.setAttribute("aria-hidden","true");
+      var main=el("div","oa-keys-item-main");
+      var top=el("div","oa-keys-item-top");
+      top.appendChild(el("span","oa-keys-item-label",k.label));
+      if(k.role==="owner")top.appendChild(el("span","oa-keys-badge oa-keys-badge-owner","Owner"));
       if(k.scope&&"groups" in k.scope){
-        k.scope.groups.forEach(function(g){top.appendChild(span("oa-keys-badge",g))});
+        k.scope.groups.forEach(function(g){top.appendChild(el("span","oa-keys-badge",g))});
       }else if(k.scope&&"pages" in k.scope){
-        top.appendChild(span("oa-keys-badge",k.scope.pages.length+" page(s)"));
+        top.appendChild(el("span","oa-keys-badge",k.scope.pages.length===1?"1 page":k.scope.pages.length+" pages"));
       }else if(k.role!=="owner"){
-        top.appendChild(span("oa-keys-badge","All non-private"));
+        top.appendChild(el("span","oa-keys-badge","All non-private"));
       }
-      var isExpired=k.expiresAt&&Date.parse(k.expiresAt)<=Date.now();
-      if(k.revokedAt)top.appendChild(span("oa-keys-badge oa-keys-badge-revoked","Revoked"));
-      else if(isExpired)top.appendChild(span("oa-keys-badge oa-keys-badge-revoked","Expired"));
-      var metaParts=["Created "+ago(k.createdAt)];
-      if(k.expiresAt&&!k.revokedAt)metaParts.push("Expires "+new Date(k.expiresAt).toLocaleDateString());
-      main.appendChild(top);
-      main.appendChild(span("oa-keys-item-meta",metaParts.join(" \\u00b7 ")));
-      li.appendChild(main);
+      var meta=el("div","oa-keys-item-meta");
+      meta.appendChild(el("span",k.revokedAt?"oa-keys-state oa-keys-state-off":isDead?"oa-keys-state oa-keys-state-off":"oa-keys-state",k.revokedAt?"Revoked":isDead?"Expired":"Active"));
+      meta.appendChild(el("span","","Created "+ago(k.createdAt)));
+      if(!k.revokedAt&&!isDead)meta.appendChild(el("span","",k.expiresAt?"Expires "+new Date(k.expiresAt).toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"}):"Never expires"));
+      main.appendChild(top);main.appendChild(meta);
+      li.appendChild(av);li.appendChild(main);
       if(!k.revokedAt&&k.role!=="owner"){
-        var rev=document.createElement("button");
-        rev.type="button";rev.className="oa-keys-revoke";rev.textContent="Revoke";
-        rev.addEventListener("click",async function(){
-          rev.disabled=true;rev.textContent="Revoking\\u2026";
-          var r=await fetch("/api/keys/"+encodeURIComponent(k.id),{method:"DELETE",headers:{"x-oa-key":activeKey||getKey()},cache:"no-store"});
-          if(r.ok)loadKeysList();
-          else{rev.disabled=false;rev.textContent="Revoke"}
+        var actions=el("div","oa-keys-row-actions");
+        var rev=el("button","oa-keys-revoke","Revoke");rev.type="button";
+        rev.setAttribute("aria-label","Revoke key for "+k.label);
+        actions.appendChild(rev);
+        // Inline confirm: the first press only asks; the red button revokes.
+        rev.addEventListener("click",function(){
+          actions.textContent="";
+          var q=el("span","oa-keys-confirm-q","Revoke now?");
+          var no=el("button","oa-keys-btn oa-keys-ghost oa-keys-btn-sm","Cancel");no.type="button";
+          var yes=el("button","oa-keys-btn oa-keys-danger oa-keys-btn-sm oa-keys-revoke-confirm","Revoke");yes.type="button";
+          actions.appendChild(q);actions.appendChild(no);actions.appendChild(yes);
+          no.addEventListener("click",function(){actions.textContent="";actions.appendChild(rev);rev.focus()});
+          yes.addEventListener("click",async function(){
+            yes.disabled=true;no.disabled=true;yes.textContent="Revoking…";
+            var r=await fetch("/api/keys/"+encodeURIComponent(k.id),{method:"DELETE",headers:keyHeaders(),cache:"no-store"}).catch(function(){return null});
+            if(r&&r.ok)loadKeysList();
+            else{yes.disabled=false;no.disabled=false;yes.textContent="Retry";q.textContent="Could not revoke."}
+          });
+          yes.focus();
         });
-        li.appendChild(rev);
+        li.appendChild(actions);
       }
       keysList.appendChild(li);
     });
+    keyGroups=Object.keys(seen);
+    var mates=list.filter(function(k){return k.role!=="owner"}).length;
+    if(keysEmpty)keysEmpty.hidden=mates>0||!mintForm.hidden;
+    if(keysListHead)keysListHead.hidden=!list.length;
+    if(keysCount)keysCount.textContent=list.length?active+" active"+(off?" · "+off+" inactive":""):"";
+    renderSugg();
+  }
+  function allGroups(){
+    var seen={};
+    data.forEach(function(a){if(a.group)seen[a.group]=1});
+    keyGroups.forEach(function(g){seen[g]=1});
+    return Object.keys(seen).sort();
+  }
+  function renderTags(){
+    Array.prototype.slice.call(mintTagbox.querySelectorAll(".oa-keys-tag")).forEach(function(t){t.remove()});
+    mintSel.forEach(function(g){
+      var t=el("span","oa-keys-tag",g);
+      var x=el("button","oa-keys-x");x.type="button";x.setAttribute("aria-label","Remove "+g);x.appendChild(xIcon(12));
+      x.addEventListener("click",function(ev){ev.stopPropagation();mintSel=mintSel.filter(function(v){return v!==g});renderTags();mintGroups.focus()});
+      t.appendChild(x);
+      mintTagbox.insertBefore(t,mintGroups);
+    });
+    mintGroups.placeholder=mintSel.length?"Add another":"Type a team, press Enter";
+    renderSugg();
+  }
+  function renderSugg(){
+    if(!mintSugg)return;
+    var rest=allGroups().filter(function(g){return mintSel.indexOf(g)<0});
+    mintSugg.textContent="";
+    mintSugg.hidden=!rest.length;
+    if(!rest.length)return;
+    mintSugg.appendChild(el("span","oa-keys-sugg-label","Existing"));
+    rest.forEach(function(g){
+      var b=el("button","","+ "+g);b.type="button";
+      b.addEventListener("click",function(){mintSel.push(g);renderTags();mintGroups.focus()});
+      mintSugg.appendChild(b);
+    });
+  }
+  // Turns typed text ("datax, sales") into tags. Returns an error message or "".
+  function commitTyped(){
+    var parts=(mintGroups.value||"").split(",").map(function(s){return s.trim().toLowerCase()}).filter(Boolean);
+    for(var i=0;i<parts.length;i++){
+      if(!GROUP_RE.test(parts[i]))return "Invalid team name: "+parts[i]+" (use a-z, 0-9, -).";
+    }
+    parts.forEach(function(g){if(mintSel.indexOf(g)<0)mintSel.push(g)});
+    mintGroups.value="";
+    if(parts.length)renderTags();
+    return "";
+  }
+  function renderPages(){
+    var term=(mintPagesQ.value||"").trim().toLowerCase();
+    var pages=data.filter(function(a){return a.visibility!=="private"});
+    mintPagesBox.textContent="";
+    var shown=pages.filter(function(a){return !term||(a.title||"").toLowerCase().indexOf(term)>=0||("#"+a.number)===term});
+    if(!shown.length){mintPagesBox.appendChild(el("div","oa-keys-pages-empty",pages.length?"No pages match.":"No shareable pages yet."));return}
+    shown.forEach(function(a){
+      var lab=el("label");
+      var cb=document.createElement("input");cb.type="checkbox";cb.checked=!!mintPages[a.id];
+      cb.addEventListener("change",function(){if(cb.checked)mintPages[a.id]=1;else delete mintPages[a.id]});
+      lab.appendChild(cb);lab.appendChild(el("span","",a.title||a.id));
+      if(a.number)lab.appendChild(el("small","","#"+a.number));
+      mintPagesBox.appendChild(lab);
+    });
+  }
+  function scopeValue(){var c=mintForm.querySelector('input[name="scope"]:checked');return c?c.value:"groups"}
+  function expiryValue(){var c=mintForm.querySelector('input[name="expiry"]:checked');return c?c.value:""}
+  function syncScope(){
+    var s=scopeValue();
+    mintGroupsWrap.hidden=s!=="groups";
+    mintPagesWrap.hidden=s!=="pages";
+    mintAllHint.hidden=s!=="all";
+    if(s==="pages")renderPages();
+  }
+  function resetComposer(){
+    mintForm.reset();
+    mintSel=[];mintPages={};
+    mintErr.textContent="";
+    mintExpires.hidden=true;
+    renderTags();syncScope();
+  }
+  function openComposer(){
+    resetComposer();
+    mintForm.hidden=false;
+    keysNew.hidden=true;
+    if(keysEmpty)keysEmpty.hidden=true;
+    mintLabel.focus();
+  }
+  function closeComposer(){
+    mintForm.hidden=true;
+    keysNew.hidden=false;
+    loadKeysList();
   }
   function openKeysModal(){
     if(!keysModal)return;
     keysModal.hidden=false;
-    if(mintErr)mintErr.textContent="";
+    if(mintResult)mintResult.hidden=true;
+    if(mintForm)mintForm.hidden=true;
+    if(keysNew){keysNew.hidden=false;keysNew.focus()}
     loadKeysList();
-    if(mintLabel)mintLabel.focus();
   }
   function closeKeysModal(){
     if(!keysModal)return;
     keysModal.hidden=true;
+    lastMintedKey="";
+    if(mintValue)mintValue.textContent="";
     if(keysBtn)keysBtn.focus();
   }
   if(keysBtn)keysBtn.addEventListener("click",openKeysModal);
   if(keysClose)keysClose.addEventListener("click",closeKeysModal);
   if(keysModal){
     keysModal.addEventListener("click",function(ev){if(ev.target===keysModal)closeKeysModal()});
-    document.addEventListener("keydown",function(ev){if(ev.key==="Escape"&&!keysModal.hidden)closeKeysModal()});
+    document.addEventListener("keydown",function(ev){if(ev.key==="Escape"&&!keysModal.hidden){ev.preventDefault();closeKeysModal()}});
   }
-  if(mintScope&&mintGroupsWrap){
-    mintScope.addEventListener("change",function(){
-      mintGroupsWrap.hidden=mintScope.value!=="groups";
+  if(mintForm){
+    keysNew.addEventListener("click",openComposer);
+    if(keysEmptyNew)keysEmptyNew.addEventListener("click",openComposer);
+    $("oa-mint-cancel").addEventListener("click",function(){closeComposer();keysNew.focus()});
+    mintForm.addEventListener("change",function(ev){
+      if(ev.target.name==="scope")syncScope();
+      if(ev.target.name==="expiry"){mintExpires.hidden=ev.target.value!=="custom";if(!mintExpires.hidden)mintExpires.focus()}
     });
+    mintTagbox.addEventListener("click",function(){mintGroups.focus()});
+    mintGroups.addEventListener("keydown",function(ev){
+      if(ev.key==="Enter"||ev.key===","){
+        if(!mintGroups.value.trim()){if(ev.key===",")ev.preventDefault();return}
+        ev.preventDefault();mintErr.textContent=commitTyped();
+      }else if(ev.key==="Backspace"&&!mintGroups.value&&mintSel.length){
+        mintSel.pop();renderTags();
+      }
+    });
+    mintGroups.addEventListener("blur",function(){if(mintGroups.value.trim())mintErr.textContent=commitTyped()});
+    mintPagesQ.addEventListener("input",renderPages);
+    mintPagesQ.addEventListener("keydown",function(ev){if(ev.key==="Enter")ev.preventDefault()});
   }
+  if(mintDismiss)mintDismiss.addEventListener("click",function(){mintResult.hidden=true;lastMintedKey="";mintValue.textContent="";keysNew.focus()});
   if(mintCopyBtn){
     mintCopyBtn.addEventListener("click",function(){copyText(mintCopyBtn,lastMintedKey,"Copy key")});
   }
@@ -4144,26 +4346,30 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
       ev.preventDefault();
       mintErr.textContent="";
       var label=(mintLabel.value||"").trim();
-      if(!label){mintErr.textContent="Enter a teammate name or label.";return}
-      var scope;
-      if(mintScope.value==="all"){
+      if(!label){mintErr.textContent="Enter a teammate name.";mintLabel.focus();return}
+      var scope,s=scopeValue();
+      if(s==="all"){
         scope={all:true};
+      }else if(s==="pages"){
+        var ids=Object.keys(mintPages);
+        if(!ids.length){mintErr.textContent="Pick at least one page.";return}
+        scope={pages:ids};
       }else{
-        var groups=(mintGroups.value||"").split(",").map(function(s){return s.trim().toLowerCase()}).filter(Boolean);
-        if(!groups.length){mintErr.textContent="Enter at least one team name (e.g. datax).";return}
-        for(var i=0;i<groups.length;i++){
-          if(!GROUP_RE.test(groups[i])){mintErr.textContent="Invalid team name: "+groups[i]+" (use a-z, 0-9, -).";return}
-        }
-        scope={groups:groups};
+        var bad=commitTyped();
+        if(bad){mintErr.textContent=bad;mintGroups.focus();return}
+        if(!mintSel.length){mintErr.textContent="Add at least one team.";mintGroups.focus();return}
+        scope={groups:mintSel.slice()};
       }
-      var expiresAt=null;
-      if(mintExpires&&mintExpires.value){
+      var expiresAt=null,ex=expiryValue();
+      if(ex==="custom"){
         var ts=Date.parse(mintExpires.value+"T23:59:59Z");
-        if(!Number.isFinite(ts)||ts<=Date.now()){mintErr.textContent="Expiry must be a future date.";return}
+        if(!mintExpires.value||!Number.isFinite(ts)||ts<=Date.now()){mintErr.textContent="Pick a future expiry date.";mintExpires.focus();return}
         expiresAt=new Date(ts).toISOString();
+      }else if(ex){
+        expiresAt=new Date(Date.now()+Number(ex)*86400000).toISOString();
       }
       mintSubmit.disabled=true;
-      mintSubmit.textContent="Generating\\u2026";
+      mintSubmit.textContent="Creating…";
       try{
         var rawBytes=new Uint8Array(24);
         crypto.getRandomValues(rawBytes);
@@ -4178,19 +4384,21 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
           cache:"no-store"
         });
         var body=await res.json().catch(function(){return{}});
-        if(!res.ok){mintErr.textContent=body.error||("HTTP "+res.status);mintSubmit.disabled=false;mintSubmit.textContent="Generate teammate key";return}
-        lastMintedKey=rawKey;
-        lastMintedLabel=label;
-        if(mintValue)mintValue.textContent=rawKey;
-        if(mintResult)mintResult.hidden=false;
-        mintLabel.value="";
-        if(mintExpires)mintExpires.value="";
-        loadKeysList();
+        if(!res.ok){mintErr.textContent=body.error||("HTTP "+res.status)}
+        else{
+          lastMintedKey=rawKey;
+          lastMintedLabel=label;
+          mintValue.textContent=rawKey;
+          mintFor.textContent="Key for "+label;
+          mintResult.hidden=false;
+          closeComposer();
+          mintCopyBtn.focus();
+        }
       }catch(e){
-        mintErr.textContent="Could not generate key.";
+        mintErr.textContent="Could not create the key. Try again.";
       }
       mintSubmit.disabled=false;
-      mintSubmit.textContent="Generate teammate key";
+      mintSubmit.textContent="Create key";
     });
   }
   async function load(key){
@@ -4323,45 +4531,85 @@ ${headerHtml("📚", "Directory", brand, branded, brandUrl, undefined, undefined
   </section>
   <div class="oa-keys-modal" id="oa-keys-modal" role="dialog" aria-modal="true" aria-labelledby="oa-keys-title" hidden>
     <div class="oa-keys-dialog">
-      <div class="oa-keys-head">
-        <h2 id="oa-keys-title">Team Access Keys</h2>
-        <button type="button" class="oa-keys-close" id="oa-keys-close" aria-label="Close">×</button>
+      <header class="oa-keys-head">
+        <div class="oa-keys-head-text">
+          <h2 id="oa-keys-title">Access keys</h2>
+          <p class="oa-keys-sub">One revocable key per teammate. No shared passwords.</p>
+        </div>
+        <div class="oa-keys-head-actions">
+          <button type="button" class="oa-keys-btn oa-keys-ink" id="oa-keys-new">+ New key</button>
+          <button type="button" class="oa-keys-close" id="oa-keys-close" aria-label="Close" title="Close (Esc)"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+        </div>
+      </header>
+      <div class="oa-keys-body">
+        <div class="oa-mint-result" id="oa-mint-result" role="status" hidden>
+          <div class="oa-mint-top">
+            <p class="oa-mint-title" id="oa-mint-for">New key</p>
+            <span class="oa-mint-note">Shown once — save it now</span>
+            <button type="button" class="oa-keys-x" id="oa-mint-dismiss" aria-label="Dismiss"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+          </div>
+          <code class="oa-mint-code" id="oa-mint-value"></code>
+          <div class="oa-mint-actions">
+            <button type="button" class="oa-keys-btn oa-keys-ink oa-keys-btn-sm" id="oa-mint-copy">Copy key</button>
+            <button type="button" class="oa-keys-btn oa-keys-btn-sm" id="oa-mint-invite">Copy invite</button>
+          </div>
+        </div>
+        <form class="oa-keys-form" id="oa-key-mint-form" novalidate hidden>
+          <div class="oa-keys-form-body">
+            <div class="oa-keys-field">
+              <label for="oa-mint-label">Teammate name</label>
+              <input class="oa-keys-input" id="oa-mint-label" type="text" placeholder="e.g. Derek" maxlength="80" autocomplete="off">
+            </div>
+            <fieldset class="oa-keys-field">
+              <legend>Access</legend>
+              <div class="oa-keys-seg">
+                <label><input type="radio" name="scope" value="groups" checked>Teams</label>
+                <label><input type="radio" name="scope" value="pages">Pages</label>
+                <label><input type="radio" name="scope" value="all">All non-private</label>
+              </div>
+            </fieldset>
+            <div class="oa-keys-field" id="oa-mint-groups-wrap">
+              <label for="oa-mint-groups">Teams</label>
+              <div class="oa-keys-tagbox" id="oa-mint-tagbox">
+                <input id="oa-mint-groups" type="text" placeholder="Type a team, press Enter" autocomplete="off" autocapitalize="off" spellcheck="false">
+              </div>
+              <div class="oa-keys-sugg" id="oa-mint-sugg" hidden></div>
+            </div>
+            <div class="oa-keys-field" id="oa-mint-pages-wrap" hidden>
+              <label for="oa-mint-pages-q">Pages</label>
+              <input class="oa-keys-input" id="oa-mint-pages-q" type="search" placeholder="Filter pages" autocomplete="off">
+              <div class="oa-keys-pages" id="oa-mint-pages"></div>
+            </div>
+            <p class="oa-keys-hint" id="oa-mint-all-hint" hidden>Opens every page except owner-only ones, including pages added later.</p>
+            <fieldset class="oa-keys-field">
+              <legend>Expires</legend>
+              <div class="oa-keys-chips">
+                <label><input type="radio" name="expiry" value="" checked>Never</label>
+                <label><input type="radio" name="expiry" value="7">7 days</label>
+                <label><input type="radio" name="expiry" value="30">30 days</label>
+                <label><input type="radio" name="expiry" value="90">90 days</label>
+                <label><input type="radio" name="expiry" value="custom">Custom</label>
+              </div>
+              <input class="oa-keys-input" id="oa-mint-expires" type="date" aria-label="Expiry date" hidden>
+            </fieldset>
+          </div>
+          <div class="oa-keys-form-foot">
+            <div class="oa-keys-form-err" id="oa-mint-err" role="alert"></div>
+            <button type="button" class="oa-keys-btn oa-keys-ghost" id="oa-mint-cancel">Cancel</button>
+            <button type="submit" class="oa-keys-btn oa-keys-ink" id="oa-mint-submit">Create key</button>
+          </div>
+        </form>
+        <div class="oa-keys-list-head" id="oa-keys-list-head">
+          <h3 class="oa-keys-list-title">Keys</h3>
+          <span class="oa-keys-count" id="oa-keys-count"></span>
+        </div>
+        <ul class="oa-keys-list" id="oa-keys-list"></ul>
+        <div class="oa-keys-empty" id="oa-keys-empty" hidden>
+          <strong>No teammate keys yet</strong>
+          <p>Give each teammate their own key. Revoking one never affects the others.</p>
+          <button type="button" class="oa-keys-btn oa-keys-btn-sm" id="oa-keys-empty-new">Create the first key</button>
+        </div>
       </div>
-      <p class="oa-keys-desc">Mint an individual revocable key per teammate. Scoped keys automatically unlock password-protected docs in their assigned teams without sharing passwords or keys.</p>
-      <form class="oa-keys-form" id="oa-key-mint-form">
-        <div class="oa-keys-field">
-          <label for="oa-mint-label">Teammate name</label>
-          <input id="oa-mint-label" type="text" placeholder="e.g. Derek, Hinnes" maxlength="80" required>
-        </div>
-        <div class="oa-keys-field">
-          <label for="oa-mint-scope">Scope</label>
-          <select id="oa-mint-scope">
-            <option value="groups">Team / Group(s)</option>
-            <option value="all">All non-private docs</option>
-          </select>
-        </div>
-        <div class="oa-keys-field" id="oa-mint-groups-wrap">
-          <label for="oa-mint-groups">Team(s) (comma-separated)</label>
-          <input id="oa-mint-groups" type="text" list="oa-team-suggestions" placeholder="e.g. datax, sales">
-        </div>
-        <div class="oa-keys-field">
-          <label for="oa-mint-expires">Expires (optional)</label>
-          <input id="oa-mint-expires" type="date">
-        </div>
-        <button type="submit" class="oa-keys-submit" id="oa-mint-submit">Generate teammate key</button>
-        <div class="oa-keys-form-err" id="oa-mint-err" role="alert"></div>
-      </form>
-      <div class="oa-mint-result" id="oa-mint-result" hidden>
-        <p class="oa-mint-note">Shown once — copy and send privately. Revoking this key never affects other teammates.</p>
-        <code class="oa-mint-code" id="oa-mint-value"></code>
-        <div class="oa-mint-actions">
-          <button type="button" id="oa-mint-copy">Copy key</button>
-          <button type="button" id="oa-mint-invite">Copy invite</button>
-        </div>
-      </div>
-      <h3 class="oa-keys-section-title">Issued Keys</h3>
-      <ul class="oa-keys-list" id="oa-keys-list"></ul>
-      <p class="oa-keys-empty" id="oa-keys-empty" hidden>No access keys issued yet.</p>
     </div>
   </div>
 </main>

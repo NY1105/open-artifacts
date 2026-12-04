@@ -10,7 +10,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, webcrypto } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +24,8 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const WRANGLER_BIN = join(ROOT, "node_modules/.bin/wrangler");
 const PORT = 8793;
+// Set OA_E2E_SHOTS=<dir> to save Access keys modal screenshots (light/dark x 1280/390).
+const SHOTS_DIR = process.env.OA_E2E_SHOTS;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 const OWNER_KEY = "oak_e2e_team_owner_key_0123456789abcdef012345";
 const OWNER_KEY_SHA256 = createHash("sha256").update(OWNER_KEY).digest("hex");
@@ -361,6 +369,11 @@ async function main() {
       const prevKey = await owner.evalJs(
         `document.getElementById("oa-mint-value").textContent.trim()`,
       );
+      await owner.evalJs(`document.getElementById("oa-keys-new").click()`);
+      await owner.waitFor(
+        `!document.getElementById("oa-key-mint-form").hidden`,
+        "New key composer open",
+      );
       await owner.evalJs(`(() => {
         document.getElementById("oa-mint-label").value = ${JSON.stringify(label)};
         document.getElementById("oa-mint-groups").value = ${JSON.stringify(groups)};
@@ -380,14 +393,96 @@ async function main() {
       return rawKey;
     }
 
+    // Checks the modal at 390px and 1280px in both themes: no horizontal
+    // overflow, and (with OA_E2E_SHOTS) one screenshot per combination.
+    async function checkModal(state) {
+      for (const theme of ["light", "dark"]) {
+        for (const width of [1280, 390]) {
+          await owner.cdp.send("Emulation.setDeviceMetricsOverride", {
+            width,
+            height: width === 390 ? 844 : 900,
+            deviceScaleFactor: 2,
+            mobile: width === 390,
+          });
+          await owner.evalJs(
+            `document.documentElement.setAttribute("data-theme", ${JSON.stringify(theme)})`,
+          );
+          await sleep(350);
+          const overflow = await owner.evalJs(`(() => {
+            const d = document.querySelector(".oa-keys-dialog");
+            const bad = Array.from(d.querySelectorAll("*")).filter((e) => {
+              const r = e.getBoundingClientRect();
+              return r.width && (r.right > innerWidth + 0.5 || r.left < -0.5);
+            }).map((e) => e.id || e.className);
+            return { doc: document.documentElement.scrollWidth - innerWidth, dialog: d.scrollWidth - d.clientWidth, bad };
+          })()`);
+          assert.deepEqual(
+            overflow,
+            { doc: 0, dialog: 0, bad: [] },
+            `${state} ${theme} ${width}px overflows: ${JSON.stringify(overflow)}`,
+          );
+          if (SHOTS_DIR) {
+            const shot = await owner.cdp.send("Page.captureScreenshot", {
+              format: "png",
+            });
+            writeFileSync(
+              join(SHOTS_DIR, `keys-${state}-${theme}-${width}.png`),
+              Buffer.from(shot.data, "base64"),
+            );
+          }
+        }
+      }
+      await owner.cdp.send("Emulation.clearDeviceMetricsOverride");
+      await owner.evalJs(
+        `document.documentElement.removeAttribute("data-theme")`,
+      );
+    }
+    if (SHOTS_DIR) mkdirSync(SHOTS_DIR, { recursive: true });
+    await owner.waitFor(
+      `!document.getElementById("oa-keys-empty").hidden`,
+      "empty state before any teammate key",
+    );
+    await checkModal("empty");
+
     const derekKey = await mintInModal("Derek", "team-a");
     const hinnesKey = await mintInModal("Hinnes", "team-a");
+    await checkModal("reveal");
+
+    // Composer with a tag, an existing-team suggestion and a quick expiry.
+    await owner.evalJs(`(() => {
+      document.getElementById("oa-mint-dismiss").click();
+      document.getElementById("oa-keys-new").click();
+      document.getElementById("oa-mint-label").value = "Priya";
+      const g = document.getElementById("oa-mint-groups");
+      g.value = "sales";
+      g.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      document.querySelector("#oa-mint-sugg button")?.click();
+      const d30 = document.querySelector('input[name="expiry"][value="30"]');
+      d30.checked = true;
+      d30.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    assert.deepEqual(
+      await owner.evalJs(
+        `Array.from(document.querySelectorAll("#oa-mint-tagbox .oa-keys-tag")).map((t) => t.textContent)`,
+      ),
+      ["sales", "team-a"],
+      "Enter turns typed text into a tag; suggestion click adds an existing team",
+    );
+    await checkModal("composer");
+    await owner.evalJs(`document.getElementById("oa-mint-cancel").click()`);
+    await checkModal("list");
     assert.notEqual(
       derekKey,
       hinnesKey,
       "Each teammate must receive a distinct key",
     );
-    await owner.evalJs(`document.getElementById("oa-keys-close").click()`);
+    await owner.evalJs(
+      `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`,
+    );
+    await owner.waitFor(
+      `document.getElementById("oa-keys-modal").hidden`,
+      "Esc closes the Keys modal",
+    );
     console.log(
       "PASS 1/5: Owner minted distinct revocable keys for Derek and Hinnes (team-a) via /a/ Keys modal.",
     );
@@ -514,6 +609,7 @@ async function main() {
       const items = Array.from(document.querySelectorAll("#oa-keys-list li"));
       const derekRow = items.find(li => li.textContent.includes("Derek"));
       derekRow.querySelector(".oa-keys-revoke").click();
+      derekRow.querySelector(".oa-keys-revoke-confirm").click();
     })()`);
     await owner.waitFor(
       `Array.from(document.querySelectorAll("#oa-keys-list li")).find(li => li.textContent.includes("Derek"))?.textContent.includes("Revoked")`,
