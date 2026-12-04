@@ -14,6 +14,7 @@ import { Hono } from "hono";
 import type { AppContext } from "./api";
 import { bearerToken, storeFrom } from "./api";
 import { canViewWithKey, keyGrant } from "./keys";
+import { ensureScratchpad, SCRATCHPAD_ID } from "./sketchpad";
 import type { ArtifactRecord, StateMode } from "./store";
 import { sha256Hex, timingSafeEqual } from "./tokens";
 
@@ -67,7 +68,11 @@ async function access(c: Context<AppContext>): Promise<Access> {
     ok: false as const,
     response: c.json({ error: "state not found" }, 404, NO_STORE),
   };
-  const record = await storeFrom(c).get(c.req.param("id") ?? "");
+  const id = c.req.param("id") ?? "";
+  if (id === SCRATCHPAD_ID) {
+    await ensureScratchpad(c);
+  }
+  const record = await storeFrom(c).get(id);
   if (record === null || record.stateMode === null || record.encrypted) {
     return notFound;
   }

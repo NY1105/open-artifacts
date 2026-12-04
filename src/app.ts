@@ -24,6 +24,13 @@ import {
 import { keyRateLimit, keysApi } from "./keys";
 import { liveApi } from "./live-api";
 import { renderOgCardPng } from "./og";
+import {
+  buildBlankDocumentHtml,
+  ensureScratchpad,
+  SCRATCHPAD_ID,
+  SCRATCHPAD_PATH,
+  sketchpadApi,
+} from "./sketchpad";
 import { stateApi } from "./state-api";
 import type { ArtifactRecord, ArtifactStore } from "./store";
 import {
@@ -133,10 +140,13 @@ export function createApp(
   app.route("/api", stateApi);
   // Whole-document drawing strokes + quote/point comments.
   app.route("/api", annotationsApi);
+  // Built-in Blank Canvas (Sketch & Type) creation route (/api/blank).
+  app.route("/api", sketchpadApi);
   app.route("/api", api);
 
   // The root opens the artifact list; the doc page lives at /docs.
   app.get("/", (c) => c.redirect("/a/", 302));
+  app.get("/sketchpad", (c) => c.redirect(SCRATCHPAD_PATH, 302));
 
   app.get("/docs", async (c) => {
     // The doc is public/index.html, which the asset server serves at "/".
@@ -241,7 +251,11 @@ export function createApp(
     const statusTheme = statusThemeFor(c.env);
     const rawVersion = c.req.query("v");
     const nonce = generateNonce();
-    const resolved = await resolveRecord(store, c.req.param("id"), rawVersion);
+    const id = c.req.param("id");
+    if (id === SCRATCHPAD_ID) {
+      await ensureScratchpad(c);
+    }
+    const resolved = await resolveRecord(store, id, rawVersion);
 
     if (!resolved.ok) {
       const page = resolved.badVersion
@@ -368,7 +382,11 @@ export function createApp(
     const store = storeFrom(c);
     const webFonts = c.env.OPEN_ARTIFACTS_WEB_FONTS === "1";
     const nonce = generateNonce();
-    const record = await store.get(c.req.param("id"));
+    const id = c.req.param("id");
+    if (id === SCRATCHPAD_ID) {
+      await ensureScratchpad(c);
+    }
+    const record = await store.get(id);
     if (record === null) {
       return new Response("not found", { status: 404 });
     }
@@ -385,9 +403,16 @@ export function createApp(
       return new Response("not found", { status: 404 });
     }
 
+    // Serve the live Blank Canvas template for the pinned scratchpad so UI
+    // updates take effect immediately while D1 state/annotations persist.
+    const body =
+      record.id === SCRATCHPAD_ID && version === record.currentVersion
+        ? buildBlankDocumentHtml({ isPinned: true })
+        : content.body;
+
     const page = frameDocument({
       format: record.format,
-      content: content.body,
+      content: body,
       nonce,
       handoffEnabled: handoffEnabled(c),
     });
