@@ -379,7 +379,7 @@ async function main() {
       `Copy my choices button failed inside sandboxed iframe: ${JSON.stringify(copyResult)}`,
     );
     console.log(
-      "PASS 1/5: Copy my choices button works inside sandboxed iframe.",
+      "PASS 1/7: Copy my choices button works inside sandboxed iframe.",
     );
 
     // --- TEST 2: Whole-doc Hold-Right-Click + Drag to Draw (scrolled down!) ---
@@ -428,7 +428,11 @@ async function main() {
       frameCtx,
       `({
         count: document.querySelectorAll("#oa-ann-svg path[data-stroke-id]").length,
-        pillVisible: !document.getElementById("oa-ann-pill").hidden
+        pillVisible: !document.getElementById("oa-ann-pill").hidden,
+        hasSvgBtn: Array.from(document.querySelectorAll("#oa-ann-pill button")).some((b) => b.textContent.trim() === "SVG"),
+        hasEraserBtn: Boolean(document.getElementById("oa-ann-eraser")),
+        hasUndoBtn: Boolean(document.getElementById("oa-ann-undo")),
+        hasRedoBtn: Boolean(document.getElementById("oa-ann-redo")),
       })`,
     );
     assert.equal(
@@ -441,6 +445,18 @@ async function main() {
       true,
       "Expected floating annotation pill to appear",
     );
+    assert.equal(
+      strokeDom.hasSvgBtn,
+      false,
+      "Expected no SVG button cluttering the floating pill",
+    );
+    assert.equal(
+      strokeDom.hasEraserBtn,
+      true,
+      "Expected Eraser button in pill",
+    );
+    assert.equal(strokeDom.hasUndoBtn, true, "Expected Undo button in pill");
+    assert.equal(strokeDom.hasRedoBtn, true, "Expected Redo button in pill");
 
     const afterStrokeApi = await (
       await fetch(`${ORIGIN}/api/artifacts/${created.id}/annotations`)
@@ -460,7 +476,252 @@ async function main() {
       `Expected nearest section heading, got "${afterStrokeApi.strokes[0].section}"`,
     );
     console.log(
-      "PASS 2/5: Whole-doc hold-right-click draw works while scrolled & persists via API.",
+      "PASS 2/7: Whole-doc hold-right-click draw works while scrolled, persists via API, and toolbar has Eraser/Undo/Redo with no SVG button.",
+    );
+
+    // --- TEST 3: Cmd+Z Undo & Cmd+Shift+Z Redo (synced to API) ---
+    // Draw a second horizontal stroke slightly below the first stroke
+    const draw2StartX = Math.round(frameRect.left + 220);
+    const draw2StartY = Math.round(frameRect.top + 360);
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: draw2StartX,
+      y: draw2StartY,
+      button: "right",
+      buttons: 2,
+      clickCount: 1,
+    });
+    for (let step = 1; step <= 10; step += 1) {
+      await cdp.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: draw2StartX + step * 20,
+        y: draw2StartY,
+        button: "right",
+        buttons: 2,
+      });
+      await sleep(12);
+    }
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: draw2StartX + 200,
+      y: draw2StartY,
+      button: "right",
+      buttons: 0,
+      clickCount: 1,
+    });
+    await sleep(450);
+
+    assert.equal(
+      await evalFrame(
+        frameCtx,
+        `document.querySelectorAll("#oa-ann-svg path[data-stroke-id]").length`,
+      ),
+      2,
+      "Expected 2 strokes after second draw",
+    );
+
+    // Dispatch Cmd+Z (Meta = 4 in CDP modifiers)
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      modifiers: 4,
+      key: "z",
+      code: "KeyZ",
+      windowsVirtualKeyCode: 90,
+      nativeVirtualKeyCode: 90,
+    });
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      modifiers: 4,
+      key: "z",
+      code: "KeyZ",
+      windowsVirtualKeyCode: 90,
+      nativeVirtualKeyCode: 90,
+    });
+    await sleep(500);
+
+    assert.equal(
+      await evalFrame(
+        frameCtx,
+        `document.querySelectorAll("#oa-ann-svg path[data-stroke-id]").length`,
+      ),
+      1,
+      "Expected 1 stroke after Cmd+Z undo",
+    );
+    const afterUndoApi = await (
+      await fetch(`${ORIGIN}/api/artifacts/${created.id}/annotations`)
+    ).json();
+    assert.equal(
+      afterUndoApi.strokes.length,
+      1,
+      "Expected API to persist Cmd+Z undo (1 stroke)",
+    );
+
+    // Dispatch Cmd+Shift+Z (Meta=4 | Shift=8 -> modifiers: 12)
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      modifiers: 12,
+      key: "z",
+      code: "KeyZ",
+      windowsVirtualKeyCode: 90,
+      nativeVirtualKeyCode: 90,
+    });
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      modifiers: 12,
+      key: "z",
+      code: "KeyZ",
+      windowsVirtualKeyCode: 90,
+      nativeVirtualKeyCode: 90,
+    });
+    await sleep(500);
+
+    assert.equal(
+      await evalFrame(
+        frameCtx,
+        `document.querySelectorAll("#oa-ann-svg path[data-stroke-id]").length`,
+      ),
+      2,
+      "Expected 2 strokes after Cmd+Shift+Z redo",
+    );
+    const afterRedoApi = await (
+      await fetch(`${ORIGIN}/api/artifacts/${created.id}/annotations`)
+    ).json();
+    assert.equal(
+      afterRedoApi.strokes.length,
+      2,
+      "Expected API to persist Cmd+Shift+Z redo (2 strokes)",
+    );
+    console.log(
+      "PASS 3/7: Cmd+Z undo and Cmd+Shift+Z redo work and sync with /api/artifacts/:id/annotations.",
+    );
+
+    // --- TEST 4: Eraser tool drags over stroke, undoes cleanly, and color swatch switches back to Draw ---
+    await evalFrame(
+      frameCtx,
+      `document.getElementById("oa-ann-eraser").click()`,
+    );
+    await sleep(100);
+    const eraserOn = await evalFrame(
+      frameCtx,
+      `({
+        pressed: document.getElementById("oa-ann-eraser").getAttribute("aria-pressed"),
+        hasClass: document.documentElement.classList.contains("oa-ann-eraser-mode"),
+      })`,
+    );
+    assert.equal(eraserOn.pressed, "true", "Expected Eraser aria-pressed=true");
+    assert.equal(eraserOn.hasClass, true, "Expected oa-ann-eraser-mode class");
+
+    // Left-drag vertically right across Stroke 2 at x = draw2StartX + 100, y = draw2StartY - 30 -> + 30
+    const eraseX = draw2StartX + 100;
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: eraseX,
+      y: draw2StartY - 30,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    for (let step = 1; step <= 6; step += 1) {
+      await cdp.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: eraseX,
+        y: draw2StartY - 30 + step * 10,
+        button: "left",
+        buttons: 1,
+      });
+      await sleep(12);
+    }
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: eraseX,
+      y: draw2StartY + 30,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+    });
+    await sleep(500);
+
+    assert.equal(
+      await evalFrame(
+        frameCtx,
+        `document.querySelectorAll("#oa-ann-svg path[data-stroke-id]").length`,
+      ),
+      1,
+      "Expected Eraser drag to remove intersected stroke (1 remaining)",
+    );
+    const afterEraseApi = await (
+      await fetch(`${ORIGIN}/api/artifacts/${created.id}/annotations`)
+    ).json();
+    assert.equal(
+      afterEraseApi.strokes.length,
+      1,
+      "Expected API to delete erased stroke (1 remaining)",
+    );
+
+    // Undo the erase via Cmd+Z -> brings Stroke 2 back!
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      modifiers: 4,
+      key: "z",
+      code: "KeyZ",
+      windowsVirtualKeyCode: 90,
+      nativeVirtualKeyCode: 90,
+    });
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      modifiers: 4,
+      key: "z",
+      code: "KeyZ",
+      windowsVirtualKeyCode: 90,
+      nativeVirtualKeyCode: 90,
+    });
+    await sleep(500);
+
+    assert.equal(
+      await evalFrame(
+        frameCtx,
+        `document.querySelectorAll("#oa-ann-svg path[data-stroke-id]").length`,
+      ),
+      2,
+      "Expected Cmd+Z to restore erased stroke (2 strokes)",
+    );
+    const afterEraseUndoApi = await (
+      await fetch(`${ORIGIN}/api/artifacts/${created.id}/annotations`)
+    ).json();
+    assert.equal(
+      afterEraseUndoApi.strokes.length,
+      2,
+      "Expected API to restore erased stroke after Cmd+Z (2 strokes)",
+    );
+
+    // Clicking an ink color swatch switches seamlessly from Eraser back to Draw mode
+    await evalFrame(
+      frameCtx,
+      `document.querySelector('#oa-ann-pill .oa-ann-swatch[data-color="#3b82f6"]').click()`,
+    );
+    await sleep(100);
+    const afterColorSwitch = await evalFrame(
+      frameCtx,
+      `({
+        eraserMode: document.documentElement.classList.contains("oa-ann-eraser-mode"),
+        penMode: document.documentElement.classList.contains("oa-ann-pen-mode"),
+      })`,
+    );
+    assert.equal(
+      afterColorSwitch.eraserMode,
+      false,
+      "Expected clicking color dot to exit Eraser mode",
+    );
+    assert.equal(
+      afterColorSwitch.penMode,
+      true,
+      "Expected clicking color dot from Eraser to enter Draw mode",
+    );
+    // Exit Draw mode cleanly so text selection works normally for Test 5
+    await evalFrame(frameCtx, `document.getElementById("oa-ann-draw").click()`);
+    await sleep(100);
+    console.log(
+      "PASS 4/7: Eraser removes intersected strokes, Cmd+Z restores erased stroke, and color swatch switches seamlessly back to Draw mode.",
     );
 
     // --- TEST 3: Highlight Text + Double Right-Click -> Quote Comment ---
@@ -527,6 +788,41 @@ async function main() {
       `Expected quoted text in popover, got: ${composeInfo.quote}`,
     );
 
+    // Ensure Cmd+Z while focused inside the quote comment textarea does NOT undo drawn strokes
+    await evalFrame(
+      frameCtx,
+      `(() => {
+        const pop = document.querySelector('.oa-ann-popover[data-mode="compose"]');
+        const ta = pop.querySelector(".oa-ann-input");
+        ta.focus();
+      })()`,
+    );
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      modifiers: 4,
+      key: "z",
+      code: "KeyZ",
+      windowsVirtualKeyCode: 90,
+      nativeVirtualKeyCode: 90,
+    });
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      modifiers: 4,
+      key: "z",
+      code: "KeyZ",
+      windowsVirtualKeyCode: 90,
+      nativeVirtualKeyCode: 90,
+    });
+    await sleep(150);
+    assert.equal(
+      await evalFrame(
+        frameCtx,
+        `document.querySelectorAll("#oa-ann-svg path[data-stroke-id]").length`,
+      ),
+      2,
+      "Expected Cmd+Z inside comment textarea NOT to undo drawn strokes",
+    );
+
     // Enter comment and click Save
     await evalFrame(
       frameCtx,
@@ -564,10 +860,10 @@ async function main() {
     );
     assert.equal(afterCommentApi.comments[0].section, "Section 2: Deep Dive");
     console.log(
-      "PASS 3/5: Double right-click on highlighted text captures quote & persists comment.",
+      "PASS 5/7: Double right-click on highlighted text captures quote, Cmd+Z stays native in textarea, and comment persists.",
     );
 
-    // --- TEST 4: Page Reload Persistence ---
+    // --- TEST 6: Page Reload Persistence ---
     iframeSessions.clear();
     frameContexts.clear();
     await cdp.send("Page.reload", { ignoreCache: true });
@@ -581,7 +877,11 @@ async function main() {
         pins: document.querySelectorAll(".oa-ann-pin").length
       })`,
     );
-    assert.equal(restored.strokes, 1, "Expected stroke restored after reload");
+    assert.equal(
+      restored.strokes,
+      2,
+      "Expected 2 strokes restored after reload",
+    );
     assert.equal(
       restored.pins,
       1,
@@ -600,10 +900,10 @@ async function main() {
     assert.ok(viewCard?.quote?.includes("key architectural insight"));
     assert.equal(viewCard?.text, "Please double-check latency numbers here");
     console.log(
-      "PASS 4/5: Both stroke and comment pin persist and reopen cleanly after reload.",
+      "PASS 6/7: Both strokes and comment pin persist and reopen cleanly after reload.",
     );
 
-    // --- TEST 5: CLI readback + --svg + --render PNG ---
+    // --- TEST 7: CLI readback + --svg + --render PNG ---
     const svgOut = join(tmpDir, "overlay.svg");
     const pngOut = join(tmpDir, "annotated.png");
     const { stdout: cliOut } = await execFileAsync(
@@ -624,7 +924,7 @@ async function main() {
       "CLI output missing section heading",
     );
     assert.ok(
-      cliOut.includes("Drawings (1 stroke):"),
+      cliOut.includes("Drawings (2 strokes):"),
       "CLI output missing stroke summary",
     );
 
@@ -641,9 +941,9 @@ async function main() {
     assert.equal(pngBytes[2], 0x4e, "Rendered PNG invalid magic byte 2");
     assert.equal(pngBytes[3], 0x47, "Rendered PNG invalid magic byte 3");
     console.log(
-      `PASS 5/5: CLI readback + SVG (${svgBytes.length}B) + PNG (${pngBytes.length}B) verified.`,
+      `PASS 7/7: CLI readback + SVG (${svgBytes.length}B) + PNG (${pngBytes.length}B) verified.`,
     );
-    console.log("\nALL 5/5 HEADLESS CHROME E2E CHECKS PASSED!");
+    console.log("\nALL 7/7 HEADLESS CHROME E2E CHECKS PASSED!");
   } catch (err) {
     console.error("E2E FAILURE:", err);
     if (wranglerStderr) {

@@ -541,11 +541,15 @@ describe("Viewer iframe clipboard-write permission & annotations overlay wiring"
     expect(hostHtml).toContain("/annotations");
     expect(hostHtml).toContain("oa:clipboard:write");
 
-    // Frame includes annotations overlay + clipboard shim
+    // Frame includes annotations overlay, undo/redo, eraser, clipboard shim, and no SVG toolbar button
     const frameHtml = await (
       await exports.default.fetch(`${BASE}/a/${pub.id}/frame`)
     ).text();
     expect(frameHtml).toContain("oa-ann-layer");
+    expect(frameHtml).toContain("oa-ann-eraser");
+    expect(frameHtml).toContain("oa-ann-undo");
+    expect(frameHtml).toContain("oa-ann-redo");
+    expect(frameHtml).not.toContain("Download annotations as SVG");
     expect(frameHtml).toContain("oa:clipboard:write");
 
     // Password unlockShell
