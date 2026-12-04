@@ -2578,6 +2578,8 @@ async function renderAnnotatedPng(
     [
       "--headless=new",
       "--disable-gpu",
+      "--use-mock-keychain",
+      "--password-store=basic",
       "--no-first-run",
       "--no-default-browser-check",
       "--remote-debugging-port=0",
