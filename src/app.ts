@@ -11,7 +11,7 @@ import {
   storeFrom,
 } from "./api";
 import type { Authorizer } from "./authorizer";
-import { defaultAuthorizer } from "./authorizer";
+import { defaultAuthorizer, GROUP_PATTERN } from "./authorizer";
 import type { VersionMeta } from "./domain";
 import { fontFaceCss, materializeFont, parseSlug } from "./fonts";
 import { handoffApi } from "./handoff-api";
@@ -145,7 +145,33 @@ export function createApp(
   app.route("/api", api);
 
   // The root opens the artifact list; the doc page lives at /docs.
-  app.get("/", (c) => c.redirect("/a/", 302));
+  // Preserve query parameters such as ?team=eatwhat so direct team links work.
+  app.get("/", (c) => {
+    const query = new URL(c.req.url).search;
+    return c.redirect(`/a/${query}`, 302);
+  });
+  app.get("/t/:team", (c) => {
+    const team = c.req.param("team").trim().toLowerCase();
+    if (!GROUP_PATTERN.test(team)) {
+      const nonce = generateNonce();
+      return new Response(
+        notFoundPage(brandFor(c.env), statusThemeFor(c.env)),
+        { status: 404, headers: hostHeaders(nonce) },
+      );
+    }
+    return c.redirect(`/a/?team=${encodeURIComponent(team)}`, 302);
+  });
+  app.get("/t/:team/", (c) => {
+    const team = c.req.param("team").trim().toLowerCase();
+    if (!GROUP_PATTERN.test(team)) {
+      const nonce = generateNonce();
+      return new Response(
+        notFoundPage(brandFor(c.env), statusThemeFor(c.env)),
+        { status: 404, headers: hostHeaders(nonce) },
+      );
+    }
+    return c.redirect(`/a/?team=${encodeURIComponent(team)}`, 302);
+  });
   app.get("/sketchpad", (c) => c.redirect(SCRATCHPAD_PATH, 302));
 
   app.get("/docs", async (c) => {
