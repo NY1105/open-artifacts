@@ -373,14 +373,101 @@ describe("per-teammate scoped keys & password-free unlock", () => {
     ).toBe(403);
   });
 
-  it("renders owner Keys modal UI in /a/ and team-key unlock toggle in unlockShell", async () => {
+  it("renders immediate team/owner key entry, viewer-accessible Keys modal, and team-key unlock toggle", async () => {
     const dirHtml = await (await call("/a/")).text();
+    expect(dirHtml).toContain('id="oa-key-form"');
+    expect(dirHtml).toContain('id="oa-key-toggle"');
+    expect(dirHtml).toContain('id="oa-team-badge"');
+    expect(dirHtml).toContain("Enter your team or owner key");
     expect(dirHtml).toContain('id="oa-dir-keys-btn"');
     expect(dirHtml).toContain('id="oa-keys-modal"');
+    expect(dirHtml).toContain('id="oa-browser-key"');
+    expect(dirHtml).toContain('id="oa-switch-key-form"');
+    expect(dirHtml).toContain('id="oa-clear-key-btn"');
     expect(dirHtml).toContain('id="oa-key-mint-form"');
 
     const unlockHtml = await (await call(`/a/${teamADocId}`)).text();
     expect(unlockHtml).toContain('id="oa-unlock-alt"');
     expect(unlockHtml).toContain("teamKeyDecrypt");
+  });
+
+  it("supports direct team URLs (/t/:team and /?team=...) and rejects invalid team slugs", async () => {
+    const teamRedirect = await call("/t/eatwhat");
+    expect(teamRedirect.status).toBe(302);
+    expect(teamRedirect.headers.get("location")).toBe("/a/?team=eatwhat");
+
+    const teamSlash = await call("/t/EatWhat/");
+    expect(teamSlash.status).toBe(302);
+    expect(teamSlash.headers.get("location")).toBe("/a/?team=eatwhat");
+
+    const rootWithQuery = await call("/?team=eatwhat");
+    expect(rootWithQuery.status).toBe(302);
+    expect(rootWithQuery.headers.get("location")).toBe("/a/?team=eatwhat");
+
+    const plainRoot = await call("/");
+    expect(plainRoot.status).toBe(302);
+    expect(plainRoot.headers.get("location")).toBe("/a/");
+
+    const badTeam = await call("/t/not_valid!");
+    expect(badTeam.status).toBe(404);
+  });
+
+  it("returns non-secret active key metadata in GET /api/artifacts without echoing raw keys or hashes", async () => {
+    const viewerRes = await call("/api/artifacts", HINNES);
+    expect(viewerRes.status).toBe(200);
+    const viewerText = await viewerRes.text();
+    expect(viewerText).not.toContain(HINNES);
+    expect(viewerText).not.toMatch(/[0-9a-f]{64}/);
+    const viewerJson = JSON.parse(viewerText) as {
+      role: string;
+      key: {
+        label: string;
+        scope: { groups: string[] };
+        groups: string[];
+        expiresAt: string | null;
+      };
+      artifacts: { id: string }[];
+    };
+    expect(viewerJson.role).toBe("viewer");
+    expect(viewerJson.key).toEqual({
+      label: "Hinnes",
+      scope: { groups: ["team-a"] },
+      groups: ["team-a"],
+      expiresAt: null,
+    });
+    expect(viewerJson.artifacts.map((a) => a.id)).toEqual([teamADocId]);
+
+    const ownerRes = await call("/api/artifacts", OWNER);
+    expect(ownerRes.status).toBe(200);
+    const ownerText = await ownerRes.text();
+    expect(ownerText).not.toContain(OWNER);
+    expect(ownerText).not.toMatch(/[0-9a-f]{64}/);
+    const ownerJson = JSON.parse(ownerText) as {
+      role: string;
+      key: { label: string; scope: { all: boolean }; expiresAt: string | null };
+    };
+    expect(ownerJson.role).toBe("owner");
+    expect(ownerJson.key.scope).toEqual({ all: true });
+    expect(ownerJson.key.expiresAt).toBeNull();
+  });
+
+  it("rejects invalid and unauthorized team keys on directory, key-check, and team-gated docs", async () => {
+    const bogus = rand("bogus");
+    expect((await call("/api/artifacts", bogus)).status).toBe(401);
+    expect((await call("/api/key", bogus)).status).toBe(401);
+    expect((await call(`/api/artifacts/${teamADocId}/key`, bogus)).status).toBe(
+      401,
+    );
+
+    // Team B key cannot see Team A docs or access owner /api/keys endpoint.
+    const teamBList = (await (await call("/api/artifacts", TEAM_B)).json()) as {
+      role: string;
+      key: { label: string; scope: { groups: string[] } };
+      artifacts: { id: string }[];
+    };
+    expect(teamBList.role).toBe("viewer");
+    expect(teamBList.key.scope).toEqual({ groups: ["team-b"] });
+    expect(teamBList.artifacts.map((a) => a.id)).toEqual([teamBDocId]);
+    expect((await call("/api/keys", TEAM_B)).status).toBe(403);
   });
 });

@@ -258,7 +258,27 @@ keysApi.get("/artifacts", async (c) => {
         ? { ownerPassword: record.ownerPassword }
         : {}),
     }));
-  return c.json({ artifacts, cut, cap: DIRECTORY_CAP, role: grant.kind });
+  const keyMeta =
+    grant.kind === "viewer"
+      ? {
+          label: grant.key.label,
+          scope: grant.key.scope,
+          groups: grant.key.groups,
+          expiresAt: grant.key.expiresAt,
+        }
+      : {
+          label: grant.key?.label ?? "Owner",
+          scope: { all: true } as KeyScope,
+          groups: [] as string[],
+          expiresAt: null as string | null,
+        };
+  return c.json({
+    artifacts,
+    cut,
+    cap: DIRECTORY_CAP,
+    role: grant.kind,
+    key: keyMeta,
+  });
 });
 
 // GET /api/artifacts/:id/key: unseal the page's AES-256 content key for an

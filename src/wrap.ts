@@ -3190,6 +3190,13 @@ const UNLOCK_CSS = `
 .oa-label{display:block;margin:0 0 .4rem;color:var(--oa-fg);font-size:.75rem;font-weight:600}
 .oa-card input{width:100%;min-height:44px;padding:.6rem .75rem;border:1px solid var(--oa-border);border-radius:6px;background:var(--oa-bg);color:var(--oa-fg);font-size:.875rem;transition:border-color .15s,box-shadow .15s}
 .oa-card input:focus-visible{outline:none;border-color:var(--oa-accent);box-shadow:var(--oa-focus-ring)}
+.oa-key-field{position:relative;display:flex;align-items:center}
+.oa-key-field input{padding-right:3.6rem}
+.oa-card button.oa-key-toggle{position:absolute;right:.35rem;top:50%;transform:translateY(-50%);width:auto;min-height:30px;margin:0;padding:0 .55rem;border:1px solid var(--oa-border);border-radius:5px;background:var(--oa-surface);color:var(--oa-muted);font-size:.72rem;font-weight:500}
+.oa-card button.oa-key-toggle:hover:not(:disabled){background:var(--oa-bg);color:var(--oa-fg)}
+.oa-card button.oa-key-toggle:active:not(:disabled){transform:translateY(-50%)}
+.oa-team-pill{display:inline-flex;align-items:center;gap:.3rem;margin-bottom:.65rem;padding:.15rem .55rem;border-radius:999px;border:1px solid color-mix(in oklab,var(--oa-accent),var(--oa-border) 50%);background:color-mix(in oklab,var(--oa-accent),var(--oa-bg) 92%);color:var(--oa-accent);font-size:.72rem;font-weight:600}
+.oa-team-pill[hidden]{display:none}
 .oa-card button{width:100%;min-height:44px;margin-top:.8rem;padding:.6rem .75rem;border:none;border-radius:6px;background:var(--oa-fg);color:var(--oa-bg);font-size:.875rem;font-weight:600;cursor:pointer;transition:background .15s,box-shadow .15s,opacity .15s}
 .oa-card button.oa-unlock-alt{min-height:32px;margin-top:.55rem;padding:.35rem .5rem;background:transparent;color:var(--oa-muted);font-size:.75rem;font-weight:500;text-decoration:underline;text-underline-offset:2px}
 .oa-card button.oa-unlock-alt:hover:not(:disabled){background:transparent;color:var(--oa-fg)}
@@ -3253,9 +3260,16 @@ async function oaWhoIs(key){
 async function oaPrepareKey(raw,rawFailed){
   if(raw.indexOf("oah_")===0)return raw;
   try{
+    if(!rawFailed){
+      var me=await oaWhoIs(raw);
+      if(me){
+        if(me.role==="owner"){try{localStorage.setItem("oa-owner-key",raw)}catch(e){}}
+        else{try{localStorage.removeItem("oa-owner-key")}catch(e){}}
+        return raw;
+      }
+    }
     var header=await oaHeaderKey(raw);
     if(await oaWhoIs(header)){try{localStorage.setItem("oa-owner-key",raw)}catch(e){}return header;}
-    if(!rawFailed){var me=await oaWhoIs(raw);if(me&&me.role==="owner"){try{localStorage.setItem("oa-owner-key",raw)}catch(e){}}}
   }catch(e){}
   return raw;
 }
@@ -3473,7 +3487,11 @@ async function teamKeyDecrypt(overrideKey){
   const q=OA.v?"?v="+encodeURIComponent(String(OA.v)):"";
   const url="/api/artifacts/"+encodeURIComponent(OA.id)+"/key"+q;
   const res=await fetch(url,{headers:{"x-oa-key":key},cache:"no-store"});
-  if(!res.ok)return {ok:false,status:res.status};
+  if(!res.ok){
+    let errMsg="";
+    try{const eb=await res.json();if(eb&&typeof eb.error==="string")errMsg=eb.error;}catch(e){}
+    return {ok:false,status:res.status,error:errMsg};
+  }
   const body=await res.json();
   if(!body||typeof body.key!=="string")return {ok:false,status:500};
   const content=await decryptWithRawKey(fromB64(body.key));
@@ -3541,7 +3559,11 @@ form.addEventListener("submit",async function(event){
       }
       if(r&&r.status===429)error.textContent="Too many wrong keys. Wait a minute, then try again.";
       else if(r&&r.status===401)error.textContent="That access key is invalid or revoked.";
-      else error.textContent="That access key does not open this page.";
+      else if(r&&r.status===404&&typeof oaWhoIs==="function"&&await oaWhoIs(candidate)){
+        try{localStorage.setItem("oa-key",candidate)}catch(e){}
+        if(window.__oaKeyChip)window.__oaKeyChip();
+        error.textContent="Your key is valid and saved in this browser, but this older page still requires its document password. Use the password above, or open Pages for your other team docs.";
+      }else error.textContent="That access key does not open this page.";
     }catch(e){
       error.textContent="Could not reach the server. Try again.";
     }
@@ -3894,7 +3916,21 @@ const DIRECTORY_CSS = `
 .oa-keys-empty[hidden]{display:none}
 .oa-keys-empty strong{font-weight:500}
 .oa-keys-empty p{margin:0 0 .35rem;color:var(--oa-muted);font-size:.78rem;max-width:42ch;text-wrap:pretty}
-@media (max-width:30rem){.oa-keys-modal{padding:.5rem;align-items:flex-end}.oa-keys-dialog{max-height:calc(100dvh - 1rem)}.oa-keys-head{padding:1rem}.oa-mint-result,.oa-keys-form{margin-left:1rem;margin-right:1rem}.oa-keys-list-head,.oa-keys-list li{padding-left:1rem;padding-right:1rem}.oa-keys-empty{margin-left:1rem;margin-right:1rem}.oa-mint-top{flex-wrap:wrap}.oa-mint-note{order:3;flex-basis:100%}}
+.oa-browser-key{margin:1rem 1.25rem 0;padding:.85rem .95rem;border:1px solid var(--k-line);border-radius:10px;background:var(--oa-surface)}
+.oa-browser-key:last-child{margin-bottom:1.1rem}
+.oa-browser-key[hidden]{display:none}
+.oa-browser-key-head{display:flex;flex-wrap:wrap;align-items:center;gap:.55rem .75rem}
+.oa-browser-key-info{flex:1 1 11rem;min-width:0;display:flex;flex-direction:column;gap:.2rem}
+.oa-browser-key-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem;margin-left:auto}
+.oa-switch-form{margin-top:.8rem;padding-top:.8rem;border-top:1px solid var(--k-line);display:flex;flex-direction:column;gap:.55rem}
+.oa-switch-form[hidden]{display:none}
+.oa-switch-field{position:relative;display:flex;align-items:center}
+.oa-switch-field .oa-keys-input{padding-right:3.4rem}
+.oa-switch-toggle{position:absolute;right:.3rem;top:50%;transform:translateY(-50%);height:24px;padding:0 .5rem;border:1px solid var(--k-line);border-radius:5px;background:var(--oa-surface);color:var(--oa-muted);font:inherit;font-size:.72rem;font-weight:500;cursor:pointer}
+.oa-switch-toggle:hover{color:var(--oa-fg);background:var(--oa-bg)}
+.oa-switch-toggle:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
+.oa-switch-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:.4rem}
+@media (max-width:30rem){.oa-keys-modal{padding:.5rem;align-items:flex-end}.oa-keys-dialog{max-height:calc(100dvh - 1rem)}.oa-keys-head{padding:1rem}.oa-mint-result,.oa-keys-form,.oa-browser-key{margin-left:1rem;margin-right:1rem}.oa-keys-list-head,.oa-keys-list li{padding-left:1rem;padding-right:1rem}.oa-keys-empty{margin-left:1rem;margin-right:1rem}.oa-mint-top{flex-wrap:wrap}.oa-mint-note{order:3;flex-basis:100%}.oa-browser-key-actions{margin-left:0}}
 @media (pointer:coarse){.oa-keys-btn,.oa-keys-close,.oa-keys-revoke,.oa-keys-btn-sm{min-height:40px}.oa-keys-seg label,.oa-keys-chips label{height:36px}}
 button.oa-dir-tag{font:inherit;font-size:.7rem;line-height:1.4;background:var(--oa-bg);cursor:pointer}
 button.oa-dir-tag:focus-visible{outline:none;border-color:var(--oa-accent);box-shadow:var(--oa-focus-ring)}
@@ -3916,16 +3952,40 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
   var KEY="oa-key";
   function getKey(){try{return localStorage.getItem(KEY)}catch(e){return null}}
   function setKey(v){try{localStorage.setItem(KEY,v)}catch(e){}}
+  function clearKeys(){try{localStorage.removeItem(KEY);localStorage.removeItem("oa-owner-key")}catch(e){}}
   function $(id){return document.getElementById(id)}
-  var form=$("oa-key-form"),input=$("oa-key"),button=$("oa-submit"),error=$("oa-error");
+  var form=$("oa-key-form"),input=$("oa-key"),keyToggle=$("oa-key-toggle"),button=$("oa-submit"),error=$("oa-error"),helpEl=$("oa-help"),teamBadge=$("oa-team-badge");
   var locked=$("oa-dir-locked"),list=$("oa-dir-list"),rows=$("oa-dir-rows"),count=$("oa-dir-count"),empty=$("oa-dir-empty");
   var q=$("oa-dir-q"),group=$("oa-dir-group"),lock=$("oa-dir-lock"),sort=$("oa-dir-sort");
-  var keysBtn=$("oa-dir-keys-btn"),keysModal=$("oa-keys-modal"),keysClose=$("oa-keys-close");
+  var keysBtn=$("oa-dir-keys-btn"),keysModal=$("oa-keys-modal"),keysClose=$("oa-keys-close"),keysTitle=$("oa-keys-title"),keysSub=$("oa-keys-sub");
+  var browserKeyBox=$("oa-browser-key"),browserKeyAvatar=$("oa-browser-key-avatar"),browserKeyTop=$("oa-browser-key-top"),browserKeyMeta=$("oa-browser-key-meta"),switchKeyBtn=$("oa-switch-key-btn"),clearKeyBtn=$("oa-clear-key-btn");
+  var switchForm=$("oa-switch-key-form"),switchInput=$("oa-switch-key-input"),switchToggle=$("oa-switch-key-toggle"),switchCancel=$("oa-switch-key-cancel"),switchSubmit=$("oa-switch-key-submit"),switchErr=$("oa-switch-key-err");
   var mintForm=$("oa-key-mint-form"),mintLabel=$("oa-mint-label"),mintGroupsWrap=$("oa-mint-groups-wrap"),mintGroups=$("oa-mint-groups"),mintTagbox=$("oa-mint-tagbox"),mintSugg=$("oa-mint-sugg"),mintPagesWrap=$("oa-mint-pages-wrap"),mintPagesQ=$("oa-mint-pages-q"),mintPagesBox=$("oa-mint-pages"),mintAllHint=$("oa-mint-all-hint"),mintExpires=$("oa-mint-expires"),mintSubmit=$("oa-mint-submit"),mintErr=$("oa-mint-err");
   var mintResult=$("oa-mint-result"),mintValue=$("oa-mint-value"),mintFor=$("oa-mint-for"),mintCopyBtn=$("oa-mint-copy"),mintInviteBtn=$("oa-mint-invite"),mintDismiss=$("oa-mint-dismiss"),keysNew=$("oa-keys-new"),keysEmptyNew=$("oa-keys-empty-new"),keysCount=$("oa-keys-count"),keysListHead=$("oa-keys-list-head");
-  var keysList=$("oa-keys-list"),keysEmpty=$("oa-keys-empty"),teamSuggestions=$("oa-team-suggestions");
-  var data=[],cut=0,isOwner=false,activeKey=null,lastMintedKey="",lastMintedLabel="";
+  var keysList=$("oa-keys-list"),keysEmpty=$("oa-keys-empty"),teamSuggestions=$("oa-team-suggestions"),newBlankBtn=$("oa-dir-new-blank");
+  var data=[],cut=0,isOwner=false,activeKey=null,currentKeyMeta=null,lastMintedKey="",lastMintedLabel="",lastMintedTeam="";
   var GROUP_RE=/^[a-z0-9][a-z0-9-]{0,39}$/;
+  var rawTeamParam="";
+  try{rawTeamParam=(new URLSearchParams(location.search).get("team")||"").trim().toLowerCase()}catch(e){}
+  var initialTeam=GROUP_RE.test(rawTeamParam)?rawTeamParam:"";
+  var initialTeamApplied=false;
+  if(initialTeam){
+    if(teamBadge){teamBadge.textContent="Team · "+initialTeam;teamBadge.hidden=false}
+    if(helpEl)helpEl.textContent="Paste your "+initialTeam+" team access key (or an owner key) to view pages. Saved in this browser so you only enter it once.";
+  }
+  function bindReveal(btn,inp){
+    if(!btn||!inp)return;
+    btn.addEventListener("click",function(){
+      var showing=inp.type==="text";
+      inp.type=showing?"password":"text";
+      btn.textContent=showing?"Show":"Hide";
+      btn.setAttribute("aria-label",showing?"Show key":"Hide key");
+      btn.setAttribute("aria-pressed",String(!showing));
+      inp.focus();
+    });
+  }
+  bindReveal(keyToggle,input);
+  bindReveal(switchToggle,switchInput);
   // A saved key marks <html> before first paint (head script), so the key box
   // stays hidden while the check runs. settle() ends that wait.
   function settle(){document.documentElement.classList.remove("oa-has-key")}
@@ -4093,6 +4153,7 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
     if(none&&Object.keys(seen).length){var o=document.createElement("option");o.value="-";o.textContent="No group";group.appendChild(o)}
     group.hidden=group.options.length<2;
     if(prev&&Array.prototype.some.call(group.options,function(o){return o.value===prev}))group.value=prev;
+    else if(initialTeam&&!initialTeamApplied&&Array.prototype.some.call(group.options,function(o){return o.value===initialTeam})){group.value=initialTeam;initialTeamApplied=true}
   }
   function render(){
     var term=q.value.trim().toLowerCase(),g=group.value,l=lock.value,s=sort.value,shown=0;
@@ -4289,20 +4350,134 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
     keysNew.hidden=false;
     loadKeysList();
   }
+  function renderBrowserKey(){
+    if(!browserKeyBox)return;
+    var meta=currentKeyMeta||{label:isOwner?"Owner":"Access key",scope:isOwner?{all:true}:{groups:[]},expiresAt:null};
+    var label=(meta.label||(isOwner?"Owner":"Access key")).trim();
+    if(browserKeyAvatar)browserKeyAvatar.textContent=label.charAt(0)||"K";
+    if(browserKeyTop){
+      browserKeyTop.textContent="";
+      browserKeyTop.appendChild(el("span","oa-keys-item-label",label));
+      if(isOwner){
+        browserKeyTop.appendChild(el("span","oa-keys-badge oa-keys-badge-owner","Owner"));
+      }else{
+        browserKeyTop.appendChild(el("span","oa-keys-badge","Teammate"));
+        if(meta.scope&&"groups" in meta.scope){
+          meta.scope.groups.forEach(function(g){browserKeyTop.appendChild(el("span","oa-keys-badge",g))});
+        }else if(meta.scope&&"pages" in meta.scope){
+          browserKeyTop.appendChild(el("span","oa-keys-badge",meta.scope.pages.length===1?"1 page":meta.scope.pages.length+" pages"));
+        }else if(meta.scope&&"all" in meta.scope){
+          browserKeyTop.appendChild(el("span","oa-keys-badge","All non-private"));
+        }
+      }
+    }
+    if(browserKeyMeta){
+      browserKeyMeta.textContent="";
+      browserKeyMeta.appendChild(el("span","oa-keys-state","Saved in this browser"));
+      if(!isOwner){
+        browserKeyMeta.appendChild(el("span","",meta.expiresAt?"Expires "+new Date(meta.expiresAt).toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"}):"Never expires"));
+      }
+    }
+  }
+  function closeSwitchForm(){
+    if(!switchForm)return;
+    switchForm.hidden=true;
+    if(switchInput){switchInput.value="";switchInput.type="password"}
+    if(switchToggle){switchToggle.textContent="Show";switchToggle.setAttribute("aria-label","Show key");switchToggle.setAttribute("aria-pressed","false")}
+    if(switchErr)switchErr.textContent="";
+  }
   function openKeysModal(){
     if(!keysModal)return;
     keysModal.hidden=false;
+    closeSwitchForm();
+    renderBrowserKey();
     if(mintResult)mintResult.hidden=true;
     if(mintForm)mintForm.hidden=true;
-    if(keysNew){keysNew.hidden=false;keysNew.focus()}
-    loadKeysList();
+    if(isOwner){
+      if(keysTitle)keysTitle.textContent="Access keys";
+      if(keysSub)keysSub.textContent="One revocable key per teammate. No shared passwords.";
+      if(keysNew){keysNew.hidden=false;keysNew.focus()}
+      if(keysList)keysList.hidden=false;
+      loadKeysList();
+    }else{
+      if(keysTitle)keysTitle.textContent="Your access key";
+      if(keysSub)keysSub.textContent="Saved in this browser. Switch keys or clear it anytime.";
+      if(keysNew)keysNew.hidden=true;
+      if(keysListHead)keysListHead.hidden=true;
+      if(keysList){keysList.textContent="";keysList.hidden=true}
+      if(keysEmpty)keysEmpty.hidden=true;
+      if(switchKeyBtn)switchKeyBtn.focus();
+    }
   }
   function closeKeysModal(){
     if(!keysModal)return;
     keysModal.hidden=true;
+    closeSwitchForm();
     lastMintedKey="";
+    lastMintedTeam="";
     if(mintValue)mintValue.textContent="";
-    if(keysBtn)keysBtn.focus();
+    if(keysBtn&&!keysBtn.hidden)keysBtn.focus();
+  }
+  function clearSavedSession(){
+    clearKeys();
+    activeKey=null;
+    currentKeyMeta=null;
+    isOwner=false;
+    data=[];
+    cut=0;
+    pwKey=null;
+    wrapKeyCache=null;
+    rows.textContent="";
+    count.textContent="";
+    list.hidden=true;
+    locked.hidden=false;
+    if(keysBtn)keysBtn.hidden=true;
+    closeKeysModal();
+    if(error)error.textContent="";
+    if(input){input.value="";input.focus()}
+  }
+  if(switchKeyBtn&&switchForm){
+    switchKeyBtn.addEventListener("click",function(){
+      var nextHidden=!switchForm.hidden;
+      if(nextHidden){closeSwitchForm();switchKeyBtn.focus();return}
+      switchForm.hidden=false;
+      if(switchErr)switchErr.textContent="";
+      if(switchInput){switchInput.value="";switchInput.focus()}
+    });
+  }
+  if(switchCancel){
+    switchCancel.addEventListener("click",function(){closeSwitchForm();if(switchKeyBtn)switchKeyBtn.focus()});
+  }
+  if(clearKeyBtn){
+    clearKeyBtn.addEventListener("click",clearSavedSession);
+  }
+  if(switchForm){
+    switchForm.addEventListener("submit",async function(ev){
+      ev.preventDefault();
+      if(switchErr)switchErr.textContent="";
+      var raw=(switchInput.value||"").trim();
+      if(!raw){if(switchErr)switchErr.textContent="Enter a team or owner key.";switchInput.focus();return}
+      switchSubmit.disabled=true;
+      switchSubmit.textContent="Checking…";
+      try{
+        var prepared=await oaPrepareKey(raw);
+        var result=await load(prepared).catch(function(){return "error"});
+        if(result==="ok"){
+          setKey(prepared);
+          pwKey=null;wrapKeyCache=null;
+          if(window.__oaKeyChip)window.__oaKeyChip();
+          closeKeysModal();
+        }else{
+          if(switchErr)switchErr.textContent=MESSAGES[result];
+          switchInput.focus();
+          switchInput.select();
+        }
+      }catch(e){
+        if(switchErr)switchErr.textContent=MESSAGES.error;
+      }
+      switchSubmit.disabled=false;
+      switchSubmit.textContent="Use key";
+    });
   }
   if(keysBtn)keysBtn.addEventListener("click",openKeysModal);
   if(keysClose)keysClose.addEventListener("click",closeKeysModal);
@@ -4337,7 +4512,8 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
   }
   if(mintInviteBtn){
     mintInviteBtn.addEventListener("click",function(){
-      var invite="Open Artifacts access key for "+lastMintedLabel+":\\nURL: "+location.origin+"/a/\\nKey: "+lastMintedKey;
+      var inviteUrl=lastMintedTeam?(location.origin+"/t/"+encodeURIComponent(lastMintedTeam)):(location.origin+"/a/");
+      var invite="Open Artifacts access key for "+lastMintedLabel+":\\nURL: "+inviteUrl+"\\nKey: "+lastMintedKey;
       copyText(mintInviteBtn,invite,"Copy invite");
     });
   }
@@ -4388,6 +4564,7 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
         else{
           lastMintedKey=rawKey;
           lastMintedLabel=label;
+          lastMintedTeam=(scope&&scope.groups&&scope.groups.length===1)?scope.groups[0]:"";
           mintValue.textContent=rawKey;
           mintFor.textContent="Key for "+label;
           mintResult.hidden=false;
@@ -4409,14 +4586,15 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
     data=body.artifacts||[];
     cut=body.cut?body.cap:0;
     isOwner=body.role==="owner";
+    currentKeyMeta=body.key||null;
     activeKey=key;
-    if(keysBtn)keysBtn.hidden=!isOwner;
+    if(keysBtn)keysBtn.hidden=false;
+    if(newBlankBtn)newBlankBtn.hidden=!isOwner;
     locked.hidden=true;list.hidden=false;settle();
     fillGroups();render();q.focus();
     return "ok";
   }
   [q,group,lock,sort].forEach(function(el){el.addEventListener("input",render)});
-  var newBlankBtn=$("oa-dir-new-blank");
   if(newBlankBtn){
     newBlankBtn.addEventListener("click",async function(){
       if(newBlankBtn.disabled)return;
@@ -4494,10 +4672,14 @@ ${headerHtml("📚", "Directory", brand, branded, brandUrl, undefined, undefined
   <div class="oa-unlock" id="oa-dir-locked">
     <form class="oa-card" id="oa-key-form">
       <div class="oa-emoji">🔑</div>
-      <h1>Enter your access key</h1>
-      <p id="oa-help">The directory lists the pages your key opens. The key is saved in this browser, so you only type it once.</p>
+      <div class="oa-team-pill" id="oa-team-badge" hidden></div>
+      <h1>Enter your team or owner key</h1>
+      <p id="oa-help">Paste a teammate access key or owner key to open your pages. Saved in this browser so you only enter it once.</p>
       <label class="oa-label" for="oa-key">Access key</label>
-      <input id="oa-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="oa-help oa-error" required>
+      <div class="oa-key-field">
+        <input id="oa-key" type="password" placeholder="Paste access key (oak_…)" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="oa-help oa-error" required>
+        <button type="button" class="oa-key-toggle" id="oa-key-toggle" aria-label="Show key" aria-pressed="false">Show</button>
+      </div>
       <button id="oa-submit" type="submit">Show pages</button>
       <div class="oa-error" id="oa-error" role="alert"></div>
     </form>
@@ -4534,7 +4716,7 @@ ${headerHtml("📚", "Directory", brand, branded, brandUrl, undefined, undefined
       <header class="oa-keys-head">
         <div class="oa-keys-head-text">
           <h2 id="oa-keys-title">Access keys</h2>
-          <p class="oa-keys-sub">One revocable key per teammate. No shared passwords.</p>
+          <p class="oa-keys-sub" id="oa-keys-sub">One revocable key per teammate. No shared passwords.</p>
         </div>
         <div class="oa-keys-head-actions">
           <button type="button" class="oa-keys-btn oa-keys-ink" id="oa-keys-new">+ New key</button>
@@ -4542,6 +4724,33 @@ ${headerHtml("📚", "Directory", brand, branded, brandUrl, undefined, undefined
         </div>
       </header>
       <div class="oa-keys-body">
+        <section class="oa-browser-key" id="oa-browser-key" aria-label="Current browser key">
+          <div class="oa-browser-key-head">
+            <span class="oa-keys-avatar" id="oa-browser-key-avatar" aria-hidden="true">K</span>
+            <div class="oa-browser-key-info">
+              <div class="oa-keys-item-top" id="oa-browser-key-top"></div>
+              <div class="oa-keys-item-meta" id="oa-browser-key-meta"></div>
+            </div>
+            <div class="oa-browser-key-actions">
+              <button type="button" class="oa-keys-btn oa-keys-btn-sm" id="oa-switch-key-btn">Switch key</button>
+              <button type="button" class="oa-keys-btn oa-keys-ghost oa-keys-btn-sm" id="oa-clear-key-btn">Clear key</button>
+            </div>
+          </div>
+          <form class="oa-switch-form" id="oa-switch-key-form" novalidate hidden>
+            <div class="oa-keys-field">
+              <label for="oa-switch-key-input">Enter a team or owner key</label>
+              <div class="oa-switch-field">
+                <input class="oa-keys-input" id="oa-switch-key-input" type="password" placeholder="Paste access key (oak_…)" autocomplete="off" autocapitalize="off" spellcheck="false">
+                <button type="button" class="oa-switch-toggle" id="oa-switch-key-toggle" aria-label="Show key" aria-pressed="false">Show</button>
+              </div>
+            </div>
+            <div class="oa-switch-foot">
+              <div class="oa-keys-form-err" id="oa-switch-key-err" role="alert"></div>
+              <button type="button" class="oa-keys-btn oa-keys-ghost oa-keys-btn-sm" id="oa-switch-key-cancel">Cancel</button>
+              <button type="submit" class="oa-keys-btn oa-keys-ink oa-keys-btn-sm" id="oa-switch-key-submit">Use key</button>
+            </div>
+          </form>
+        </section>
         <div class="oa-mint-result" id="oa-mint-result" role="status" hidden>
           <div class="oa-mint-top">
             <p class="oa-mint-title" id="oa-mint-for">New key</p>
@@ -4666,8 +4875,19 @@ function getKey(){try{return localStorage.getItem(KEY)}catch(e){return null}}
 function setKey(v){try{localStorage.setItem(KEY,v)}catch(e){}}
 const form=document.getElementById("oa-key-form");
 const input=document.getElementById("oa-key");
+const toggleBtn=document.getElementById("oa-key-toggle");
 const button=document.getElementById("oa-submit");
 const error=document.getElementById("oa-error");
+if(toggleBtn){
+  toggleBtn.addEventListener("click",function(){
+    const showing=input.type==="text";
+    input.type=showing?"password":"text";
+    toggleBtn.textContent=showing?"Show":"Hide";
+    toggleBtn.setAttribute("aria-label",showing?"Show key":"Hide key");
+    toggleBtn.setAttribute("aria-pressed",String(!showing));
+    input.focus();
+  });
+}
 const MESSAGES={
   denied:"That key does not open this page.",
   limited:"Too many wrong keys. Wait a minute, then try again.",
@@ -4741,10 +4961,13 @@ ${headerHtml("🔑", "Private page", brand, branded, brandUrl, undefined, undefi
 <div class="oa-unlock">
   <form class="oa-card" id="oa-key-form">
     <div class="oa-emoji">🔑</div>
-    <h1>This page needs an access key</h1>
-    <p id="oa-help">Ask the owner for a key. It is saved in this browser, so you only type it once.</p>
+    <h1>Enter your team or owner key</h1>
+    <p id="oa-help">This page is restricted. Paste your team access key or owner key — it is saved in this browser so you only enter it once.</p>
     <label class="oa-label" for="oa-key">Access key</label>
-    <input id="oa-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="oa-help oa-error" required>
+    <div class="oa-key-field">
+      <input id="oa-key" type="password" placeholder="Paste access key (oak_…)" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="oa-help oa-error" required>
+      <button type="button" class="oa-key-toggle" id="oa-key-toggle" aria-label="Show key" aria-pressed="false">Show</button>
+    </div>
     <button id="oa-submit" type="submit">Open</button>
     <div class="oa-error" id="oa-error" role="alert"></div>
   </form>

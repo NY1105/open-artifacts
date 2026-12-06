@@ -503,13 +503,79 @@ async function main() {
       "PASS 2/5: Owner assigned existing password-protected ownerWrap doc to team-a in /a/ (sealing content key).",
     );
 
-    // --- TEAMMATE A (Derek): opens /a/ and unlocks team-a password doc with ZERO password prompt ---
+    // --- TEAMMATE A (Derek): opens /t/team-a in a fresh browser -> immediate key entry at 1440px & 390px ---
     const derek = await openBrowser("derek");
-    await derek.cdp.send("Page.navigate", { url: `${BASE_URL}/a/` });
+    await derek.cdp.send("Page.navigate", { url: `${BASE_URL}/t/team-a` });
     await derek.waitFor(
-      `!!document.getElementById("oa-key-form")`,
-      "derek key form",
+      `!!document.getElementById("oa-key-form") && location.pathname === "/a/" && location.search === "?team=team-a"`,
+      "derek redirected from /t/team-a to /a/?team=team-a with key form",
     );
+    const lockUi = await derek.evalJs(`({
+      badgeHidden: document.getElementById("oa-team-badge").hidden,
+      badgeText: document.getElementById("oa-team-badge").textContent,
+      heading: document.querySelector("#oa-key-form h1").textContent,
+      toggleExists: !!document.getElementById("oa-key-toggle"),
+    })`);
+    assert.equal(lockUi.badgeHidden, false, "Team badge must be visible");
+    assert.ok(lockUi.badgeText.includes("team-a"));
+    assert.ok(lockUi.heading.toLowerCase().includes("team"));
+    assert.equal(lockUi.toggleExists, true);
+
+    // Check fresh unauthenticated key-entry card at 1440px and 390px (light & dark): visible, zero overflow.
+    for (const theme of ["light", "dark"]) {
+      for (const width of [1440, 390]) {
+        await derek.cdp.send("Emulation.setDeviceMetricsOverride", {
+          width,
+          height: width === 390 ? 844 : 900,
+          deviceScaleFactor: 2,
+          mobile: width === 390,
+        });
+        await derek.evalJs(
+          `document.documentElement.setAttribute("data-theme", ${JSON.stringify(theme)})`,
+        );
+        await sleep(150);
+        const layout = await derek.evalJs(`(() => {
+          const card = document.getElementById("oa-key-form");
+          const inp = document.getElementById("oa-key");
+          const cr = card.getBoundingClientRect();
+          const ir = inp.getBoundingClientRect();
+          return {
+            overflow: document.documentElement.scrollWidth - innerWidth,
+            cardVisible: cr.width > 200 && cr.height > 100 && cr.left >= 0 && cr.right <= innerWidth + 0.5,
+            inputVisible: ir.width > 150 && ir.height >= 40,
+          };
+        })()`);
+        assert.deepEqual(
+          layout,
+          { overflow: 0, cardVisible: true, inputVisible: true },
+          `Fresh lock screen ${theme} ${width}px failed layout: ${JSON.stringify(layout)}`,
+        );
+      }
+    }
+    await derek.cdp.send("Emulation.clearDeviceMetricsOverride");
+    await derek.evalJs(
+      `document.documentElement.removeAttribute("data-theme")`,
+    );
+
+    // Toggle Show/Hide and verify invalid key rejection before entering valid key.
+    await derek.evalJs(`(() => {
+      document.getElementById("oa-key-toggle").click();
+      document.getElementById("oa-key").value = "oak_invalid_wrong_key";
+    })()`);
+    assert.equal(
+      await derek.evalJs(`document.getElementById("oa-key").type`),
+      "text",
+      "Show toggle should reveal key input",
+    );
+    await derek.evalJs(`(() => {
+      document.getElementById("oa-key-toggle").click();
+      document.getElementById("oa-key-form").requestSubmit();
+    })()`);
+    await derek.waitFor(
+      `document.getElementById("oa-error").textContent.includes("not valid")`,
+      "invalid key error shown",
+    );
+
     await derek.evalJs(`(() => {
       document.getElementById("oa-key").value = ${JSON.stringify(derekKey)};
       document.getElementById("oa-key-form").requestSubmit();
@@ -521,6 +587,7 @@ async function main() {
     const derekDir = await derek.evalJs(`({
       rows: Array.from(document.querySelectorAll("#oa-dir-rows li")).map(li => li.getAttribute("data-artifact-id")),
       keysBtnHidden: document.getElementById("oa-dir-keys-btn").hidden,
+      newBlankHidden: document.getElementById("oa-dir-new-blank").hidden,
       hasTeamAssign: !!document.querySelector(".oa-dir-team-btn"),
     })`);
     assert.deepEqual(
@@ -530,13 +597,114 @@ async function main() {
     );
     assert.equal(
       derekDir.keysBtnHidden,
+      false,
+      "Viewer must see Keys button to manage/switch/clear their own saved key",
+    );
+    assert.equal(
+      derekDir.newBlankHidden,
       true,
-      "Viewer must not see Keys button",
+      "Viewer must not see owner-only + New Blank button",
     );
     assert.equal(
       derekDir.hasTeamAssign,
       false,
       "Viewer must not see Team edit",
+    );
+
+    // Viewer opens Keys modal -> sees their own key card (Switch/Clear), ZERO owner controls, zero overflow at 1440px & 390px!
+    await derek.evalJs(`document.getElementById("oa-dir-keys-btn").click()`);
+    await derek.waitFor(
+      `!document.getElementById("oa-keys-modal").hidden`,
+      "derek Keys modal open",
+    );
+    const derekModal = await derek.evalJs(`({
+      title: document.getElementById("oa-keys-title").textContent,
+      browserKeyText: document.getElementById("oa-browser-key").textContent,
+      newKeyHidden: document.getElementById("oa-keys-new").hidden,
+      listHidden: document.getElementById("oa-keys-list").hidden,
+      listHeadHidden: document.getElementById("oa-keys-list-head").hidden,
+    })`);
+    assert.equal(derekModal.title, "Your access key");
+    assert.ok(
+      derekModal.browserKeyText.includes("Derek") &&
+        derekModal.browserKeyText.includes("team-a"),
+      `Expected Derek + team-a in browser key card, got: ${derekModal.browserKeyText}`,
+    );
+    assert.equal(
+      derekModal.newKeyHidden,
+      true,
+      "Viewer must not see + New key",
+    );
+    assert.equal(
+      derekModal.listHidden,
+      true,
+      "Viewer must not see owner keys list",
+    );
+    assert.equal(
+      derekModal.listHeadHidden,
+      true,
+      "Viewer must not see owner keys list header",
+    );
+    for (const width of [1440, 390]) {
+      await derek.cdp.send("Emulation.setDeviceMetricsOverride", {
+        width,
+        height: width === 390 ? 844 : 900,
+        deviceScaleFactor: 2,
+        mobile: width === 390,
+      });
+      await sleep(150);
+      const modalOverflow = await derek.evalJs(`(() => {
+        const d = document.querySelector(".oa-keys-dialog");
+        return { doc: document.documentElement.scrollWidth - innerWidth, dialog: d.scrollWidth - d.clientWidth };
+      })()`);
+      assert.deepEqual(
+        modalOverflow,
+        { doc: 0, dialog: 0 },
+        `Viewer Keys modal ${width}px overflows: ${JSON.stringify(modalOverflow)}`,
+      );
+    }
+    await derek.cdp.send("Emulation.clearDeviceMetricsOverride");
+
+    // Viewer tests Switch key (invalid rejected, valid switches) and Clear key -> lock card!
+    await derek.evalJs(`document.getElementById("oa-switch-key-btn").click()`);
+    await derek.waitFor(
+      `!document.getElementById("oa-switch-key-form").hidden`,
+      "switch key form open",
+    );
+    await derek.evalJs(`(() => {
+      document.getElementById("oa-switch-key-input").value = "oak_bad_switch";
+      document.getElementById("oa-switch-key-form").requestSubmit();
+    })()`);
+    await derek.waitFor(
+      `document.getElementById("oa-switch-key-err").textContent.includes("not valid")`,
+      "invalid switch key rejected",
+    );
+    await derek.evalJs(`(() => {
+      document.getElementById("oa-switch-key-input").value = ${JSON.stringify(hinnesKey)};
+      document.getElementById("oa-switch-key-form").requestSubmit();
+    })()`);
+    await derek.waitFor(
+      `document.getElementById("oa-keys-modal").hidden`,
+      "valid switch key closes modal",
+    );
+    await derek.evalJs(`document.getElementById("oa-dir-keys-btn").click()`);
+    await derek.waitFor(
+      `document.getElementById("oa-browser-key").textContent.includes("Hinnes")`,
+      "switched key shows Hinnes",
+    );
+    await derek.evalJs(`document.getElementById("oa-clear-key-btn").click()`);
+    await derek.waitFor(
+      `!document.getElementById("oa-dir-locked").hidden && document.getElementById("oa-dir-list").hidden && localStorage.getItem("oa-key") === null`,
+      "clear key logs out to lock card",
+    );
+    // Re-enter Derek's key for the subsequent auto-unlock & revocation checks.
+    await derek.evalJs(`(() => {
+      document.getElementById("oa-key").value = ${JSON.stringify(derekKey)};
+      document.getElementById("oa-key-form").requestSubmit();
+    })()`);
+    await derek.waitFor(
+      `!document.getElementById("oa-dir-list").hidden`,
+      "derek re-signed in after clear",
     );
 
     // Navigate Derek to the password-protected team-a doc -> opens with ZERO password prompt!
