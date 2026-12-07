@@ -2240,7 +2240,7 @@ export function hostShell(options: HostShellOptions): string {
 <div class="oa-toast-container" id="oa-toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
 ${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion, url, canManage, visibility, liveEnabled, handoffEnabled, true, number, artifactId)}
 <div class="oa-loading" id="oa-loading" aria-label="Loading artifact" role="status"><div class="oa-loading-spin"></div></div>
-<iframe id="oa-frame" src="${escapeHtml(frameSrc)}" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write" title="${escapeHtml(title)}" fetchpriority="high"></iframe>
+<iframe id="oa-frame" src="${escapeHtml(frameSrc)}" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write; fullscreen" allowfullscreen title="${escapeHtml(title)}" fetchpriority="high"></iframe>
 ${liveEnabled ? liveChromeHtml(liveWsUrl ?? "", artifactId, canManage) : ""}
 ${handoffEnabled ? handoffChromeHtml(artifactId, handoffList, Number(currentVersion ?? 1)) : ""}
 <script nonce="${nonce}">window.__oaViewedVersion=${Number(currentVersion ?? 1)};window.__oaCanManage=${canManage};</script>
@@ -3625,7 +3625,7 @@ ${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion,
     <div class="oa-error" id="oa-error" role="alert"></div>
   </form>
 </div>
-<iframe id="oa-frame" sandbox="allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write" title="${escapeHtml(title)}"></iframe>
+<iframe id="oa-frame" sandbox="allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write; fullscreen" allowfullscreen title="${escapeHtml(title)}"></iframe>
 <script nonce="${nonce}">window.__oaViewedVersion=${Number(currentVersion ?? 1)};window.__oaCanManage=${canManage};</script>
 <script nonce="${nonce}">${unlockScript}</script>
 <script nonce="${nonce}">${VERSION_SCRIPT}</script>
@@ -4972,7 +4972,7 @@ ${headerHtml("🔑", "Private page", brand, branded, brandUrl, undefined, undefi
     <div class="oa-error" id="oa-error" role="alert"></div>
   </form>
 </div>
-<iframe id="oa-frame" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write" title="Private page"></iframe>
+<iframe id="oa-frame" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write; fullscreen" allowfullscreen title="Private page"></iframe>
 <script nonce="${nonce}">${keyScript}</script>
 <script nonce="${nonce}">${escapeInlineScript(stateRelayScript(artifactId))}</script>
 <script nonce="${nonce}">${escapeInlineScript(annotationsRelayScript(artifactId))}</script>

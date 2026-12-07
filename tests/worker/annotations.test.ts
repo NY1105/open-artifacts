@@ -529,13 +529,13 @@ describe("Annotations validation and payload size limits", () => {
 });
 
 describe("Viewer iframe clipboard-write permission & annotations overlay wiring", () => {
-  it('adds allow="clipboard-write" on hostShell, unlockShell, and keyShell iframes without weakening sandbox', async () => {
+  it('adds allow="clipboard-write; fullscreen" allowfullscreen on hostShell, unlockShell, and keyShell iframes without weakening sandbox', async () => {
     const pub = await createArtifact();
     const hostHtml = await (
       await exports.default.fetch(`${BASE}/a/${pub.id}`)
     ).text();
     expect(hostHtml).toMatch(
-      /<iframe id="oa-frame"[^>]*allow="clipboard-write"/,
+      /<iframe id="oa-frame"[^>]*allow="clipboard-write; fullscreen" allowfullscreen[\s>]/,
     );
     expect(hostHtml).not.toMatch(/sandbox="[^"]*allow-same-origin/);
     expect(hostHtml).toContain("/annotations");
@@ -565,7 +565,7 @@ describe("Viewer iframe clipboard-write permission & annotations overlay wiring"
       await exports.default.fetch(`${BASE}/a/${enc.id}`)
     ).text();
     expect(unlockHtml).toMatch(
-      /<iframe id="oa-frame"[^>]*allow="clipboard-write"/,
+      /<iframe id="oa-frame"[^>]*allow="clipboard-write; fullscreen" allowfullscreen[\s>]/,
     );
     expect(unlockHtml).not.toMatch(/sandbox="[^"]*allow-same-origin/);
 
@@ -578,7 +578,7 @@ describe("Viewer iframe clipboard-write permission & annotations overlay wiring"
     expect(keyRes.status).toBe(401);
     const keyHtml = await keyRes.text();
     expect(keyHtml).toMatch(
-      /<iframe id="oa-frame"[^>]*allow="clipboard-write"/,
+      /<iframe id="oa-frame"[^>]*allow="clipboard-write; fullscreen" allowfullscreen[\s>]/,
     );
     expect(keyHtml).not.toMatch(/sandbox="[^"]*allow-same-origin/);
   });
