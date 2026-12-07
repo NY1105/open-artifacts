@@ -69,11 +69,11 @@ the host the request arrived on, so a self-hosted instance's links stay on its
 own domain with no configuration.
 
 If you front the Worker with a custom domain (e.g.
-`artifacts.nicholasyan.site`) and want links pinned to it — even when the Worker is also
+`artifacts.example.com`) and want links pinned to it — even when the Worker is also
 reachable at `*.workers.dev` — set the `PUBLIC_URL` secret to that base URL:
 
 ```sh
-npx wrangler secret put PUBLIC_URL      # e.g. https://artifacts.nicholasyan.site
+npx wrangler secret put PUBLIC_URL      # e.g. https://artifacts.example.com
 ```
 
 Then route the domain to the Worker (Cloudflare dashboard → the Worker →

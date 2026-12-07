@@ -10,9 +10,9 @@ URLs, protect them with passwords (zero-knowledge, client-side encryption),
 and keep them updated as the project they describe evolves. Runs entirely on
 Cloudflare (Workers + D1 + R2), fits in the free tier, no accounts anywhere.
 
-> **Self-hosted.** This copy runs at
-> [artifacts.nicholasyan.site](https://artifacts.nicholasyan.site) and is
-> maintained on its own, without the original upstream project.
+> **Self-hosted.** Every instance runs on your own Cloudflare account.
+> Examples below use `https://artifacts.example.com`; replace it with your
+> instance URL.
 
 ```mermaid
 flowchart LR
@@ -36,7 +36,7 @@ Works with Claude Code and any agent supporting the
 [Agent Skills](https://agentskills.io) standard. Then point it at the instance:
 
 ```sh
-export OPEN_ARTIFACTS_URL=https://artifacts.nicholasyan.site
+export OPEN_ARTIFACTS_URL=https://artifacts.example.com
 ```
 
 Want your own instance? `references/deployment.md` (bundled with the skill)
@@ -93,6 +93,11 @@ npx wrangler r2 bucket create open-artifacts-content
 pnpm run deploy
 ```
 
+Requires Node >= 22. `wrangler.jsonc` ships with a placeholder `database_id`.
+To keep your real id out of git, copy it to `wrangler.local.jsonc`
+(gitignored), set your `database_id` there, and deploy with
+`npx wrangler deploy -c wrangler.local.jsonc`.
+
 The schema applies itself on first request — no migration step. To restrict
 who can create artifacts on your instance (updates are always restricted by
 per-artifact write tokens):
@@ -100,6 +105,11 @@ per-artifact write tokens):
 ```sh
 npx wrangler secret put CREATE_TOKEN         # then set OPEN_ARTIFACTS_TOKEN client-side
 ```
+
+Owner key and team links: `artifact.mjs keys owner-init` creates an owner key
+and prints its SHA-256; store it with `npx wrangler secret put OWNER_KEY_SHA256`.
+Team keys unlock a team's pages, and `https://<your-instance>/t/<team>` opens
+that team's key entry. See `references/deployment.md` for details.
 
 Local development: `pnpm dev` (state persists in `.wrangler/state`).
 

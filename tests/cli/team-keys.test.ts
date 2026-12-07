@@ -137,7 +137,7 @@ describe("CLI: keys assign", () => {
   it("unwraps ownerWrap locally and sends teamKey + orgId on PATCH, and supports --group none", async () => {
     const res1 = await execFileAsync(
       process.execPath,
-      [SCRIPT, "keys", "assign", "doc1", "--group", "datax"],
+      [SCRIPT, "keys", "assign", "doc1", "--group", "eng"],
       {
         cwd: tmpDir,
         env: {
@@ -148,10 +148,10 @@ describe("CLI: keys assign", () => {
       },
     );
     expect(res1.stdout).toContain(
-      'assigned doc1 to team "datax" (team key sealed)',
+      'assigned doc1 to team "eng" (team key sealed)',
     );
     expect(patches[0]).toMatchObject({
-      orgId: "datax",
+      orgId: "eng",
       visibility: "public",
       teamKey: rawPageKeyB64,
       version: 2,

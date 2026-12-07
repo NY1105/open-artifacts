@@ -145,7 +145,7 @@ export function createApp(
   app.route("/api", api);
 
   // The root opens the artifact list; the doc page lives at /docs.
-  // Preserve query parameters such as ?team=eatwhat so direct team links work.
+  // Preserve query parameters such as ?team=design so direct team links work.
   app.get("/", (c) => {
     const query = new URL(c.req.url).search;
     return c.redirect(`/a/${query}`, 302);

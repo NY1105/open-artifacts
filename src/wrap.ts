@@ -4296,7 +4296,7 @@ const DIRECTORY_SCRIPT = `${KEY_PREPARE_JS}
       mintSugg.appendChild(b);
     });
   }
-  // Turns typed text ("datax, sales") into tags. Returns an error message or "".
+  // Turns typed text ("eng, sales") into tags. Returns an error message or "".
   function commitTyped(){
     var parts=(mintGroups.value||"").split(",").map(function(s){return s.trim().toLowerCase()}).filter(Boolean);
     for(var i=0;i<parts.length;i++){

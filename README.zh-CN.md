@@ -9,8 +9,8 @@
 并在它所描述的项目演进时保持更新。完全跑在 Cloudflare 上（Workers + D1 + R2），
 免费额度就够用，任何地方都不需要账号。
 
-> **自托管。** 这份代码运行在
-> [artifacts.nicholasyan.site](https://artifacts.nicholasyan.site)，独立维护，不再依赖原上游项目。
+> **自托管。** 每个实例都运行在你自己的 Cloudflare 账号上。
+> 下文示例使用 `https://artifacts.example.com`，请替换为你的实例 URL。
 
 ```mermaid
 flowchart LR
@@ -34,7 +34,7 @@ node open-artifacts/scripts/install-skill.mjs           # 先加 --dry-run 预�
 [Agent Skills](https://agentskills.io) 标准的 agent。然后把它指向这个实例：
 
 ```sh
-export OPEN_ARTIFACTS_URL=https://artifacts.nicholasyan.site
+export OPEN_ARTIFACTS_URL=https://artifacts.example.com
 ```
 
 想要自己的实例？随技能附带的 `references/deployment.md` 说明如何在自己的 Cloudflare 账号自托管
@@ -76,6 +76,10 @@ npx wrangler d1 create open-artifacts        # 把 database_id 写进 wrangler.j
 npx wrangler r2 bucket create open-artifacts-content
 pnpm run deploy
 ```
+
+需要 Node >= 22。`wrangler.jsonc` 里的 `database_id` 是占位值。若不想把真实 id 提交到 git，
+可复制为 `wrangler.local.jsonc`（已 gitignore），填入你的 `database_id`，再用
+`npx wrangler deploy -c wrangler.local.jsonc` 部署。
 
 Schema 在首次请求时自动建好，无需迁移步骤。要限制谁能在你的实例上创建 artifact
 （更新始终由每个 artifact 自己的 write token 限制）：

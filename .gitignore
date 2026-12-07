@@ -25,3 +25,6 @@ skills/using-open-artifacts-workspace/
 *.db-wal
 *.db-journal
 .git-agent/config.local.yml
+
+# Local production config with the real D1 database_id (never track)
+wrangler.local.jsonc

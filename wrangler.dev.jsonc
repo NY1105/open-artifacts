@@ -24,7 +24,8 @@
     {
       "binding": "DB",
       "database_name": "open-artifacts",
-      "database_id": "a01d21cd-86cb-4832-872d-d196e6918a3b"
+      // Replace with your D1 database_id from 'npx wrangler d1 create open-artifacts', or deploy via gitignored wrangler.local.jsonc
+      "database_id": "00000000-0000-0000-0000-000000000000"
     }
   ],
   "r2_buckets": [

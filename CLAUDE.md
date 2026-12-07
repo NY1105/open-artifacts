@@ -29,8 +29,11 @@ node tests/e2e/live-e2e.mjs       # Requires agent-browser; uses port 8788
 ```
 
 Run `pnpm test`, `pnpm test:cli`, `pnpm typecheck`, and `pnpm check` for
-cross-cutting changes. `pnpm run deploy` deploys directly to production; use it
-only when explicitly requested. `@fradser/pi-kit` is absent; do not add an
+cross-cutting changes. Node >= 22 is required. `wrangler.jsonc` carries a
+placeholder `database_id`; production deploys pass a gitignored
+`wrangler.local.jsonc` with the real D1 `database_id`
+(`npx wrangler deploy -c wrangler.local.jsonc`). Deploy only when explicitly
+requested. `@fradser/pi-kit` is absent; do not add an
 unverified replacement.
 
 ## Coding Style & Naming Conventions
@@ -60,4 +63,5 @@ Recent history uses conventional subjects such as `feat(skills): ...`,
 `fix(src): ...`, `test: ...`, and `docs(public): ...`. Keep commits focused and
 state the affected scope. PRs should explain user-visible behavior, note Recipe
 or CSP implications, include test commands run, and avoid generated/vendor or
-secret files. Main is expected to remain deployable.
+secret files. `production` is the default and live branch (there is no `main`); keep it
+deployable.

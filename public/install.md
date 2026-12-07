@@ -18,7 +18,7 @@ The script copies the skill to `~/.agents/skills/using-open-artifacts` (keeping 
 
 ## Step 2: Point the skill at this instance
 
-The instance is the origin you fetched this file from — the part before `/install.md` (for example `https://artifacts.nicholasyan.site`). Set it so the CLI knows where to publish:
+The instance is the origin you fetched this file from — the part before `/install.md` (for example `https://artifacts.example.com`). Set it so the CLI knows where to publish:
 
 ```bash
 export OPEN_ARTIFACTS_URL=<this-origin>

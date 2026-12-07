@@ -28,7 +28,7 @@ Feature: In-place schema migration
 
   # Workers isolates serve many requests. A request that awaits a Promise
   # another request started can hang forever if that other request is gone,
-  # which took artifacts.nicholasyan.site down on every D1 route (2026-10-26).
+  # which took production down on every D1 route (2026-10-26).
 
   Scenario: A stalled schema setup in one request never blocks another
     Given one request started schema setup and that setup never finishes

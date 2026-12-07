@@ -392,17 +392,17 @@ describe("per-teammate scoped keys & password-free unlock", () => {
   });
 
   it("supports direct team URLs (/t/:team and /?team=...) and rejects invalid team slugs", async () => {
-    const teamRedirect = await call("/t/eatwhat");
+    const teamRedirect = await call("/t/design");
     expect(teamRedirect.status).toBe(302);
-    expect(teamRedirect.headers.get("location")).toBe("/a/?team=eatwhat");
+    expect(teamRedirect.headers.get("location")).toBe("/a/?team=design");
 
-    const teamSlash = await call("/t/EatWhat/");
+    const teamSlash = await call("/t/Design/");
     expect(teamSlash.status).toBe(302);
-    expect(teamSlash.headers.get("location")).toBe("/a/?team=eatwhat");
+    expect(teamSlash.headers.get("location")).toBe("/a/?team=design");
 
-    const rootWithQuery = await call("/?team=eatwhat");
+    const rootWithQuery = await call("/?team=design");
     expect(rootWithQuery.status).toBe(302);
-    expect(rootWithQuery.headers.get("location")).toBe("/a/?team=eatwhat");
+    expect(rootWithQuery.headers.get("location")).toBe("/a/?team=design");
 
     const plainRoot = await call("/");
     expect(plainRoot.status).toBe(302);
