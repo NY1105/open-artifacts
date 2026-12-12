@@ -196,7 +196,7 @@ html.oa-ann-pen-mode #oa-ann-pill button,html.oa-ann-pen-mode .oa-ann-popover bu
 #oa-ann-pill [hidden]{display:none!important}
 .oa-ann-size{appearance:none;border:none;background:transparent;color:var(--oa-muted);padding:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 .oa-ann-size-dot{display:block;border-radius:999px;background:currentColor;transition:transform .12s ease,background-color .12s ease}
-@media (max-width:640px){
+@media (max-width:640px),(pointer:coarse){
   #oa-ann-pill{left:50%;right:auto;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom,0px));flex-direction:column;align-items:stretch;gap:0;padding:0;width:min(384px,calc(100% - 16px));max-width:calc(100vw - 16px);border-radius:18px;background:color-mix(in oklab,var(--oa-bg) 93%,transparent);-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);border:1px solid color-mix(in oklab,var(--oa-border) 82%,var(--oa-fg) 10%);box-shadow:0 1px 2px rgba(0,0,0,.06),0 12px 32px -4px rgba(0,0,0,.18)}
   :root[data-theme="dark"] #oa-ann-pill{background:color-mix(in oklab,var(--oa-surface) 92%,transparent);border-color:color-mix(in oklab,var(--oa-fg) 14%,transparent);box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 14px 36px rgba(0,0,0,.48)}
   #oa-ann-pill[data-active="false"]{width:auto;border-radius:999px}
@@ -257,7 +257,12 @@ html.oa-ann-pen-mode #oa-ann-pill button,html.oa-ann-pen-mode .oa-ann-popover bu
   #oa-ann-pill[data-active="false"] #oa-ann-done{display:none}
 }
 @media (max-width:379px){#oa-ann-pill[data-pencil="true"] #oa-ann-draw span,#oa-ann-pill[data-pencil="true"] #oa-ann-eraser span{display:none}}
-@media (max-width:640px) and (prefers-color-scheme:dark){
+@media (min-width:641px) and (pointer:coarse){
+  #oa-ann-pill{width:min(440px,calc(100% - 24px))}
+  #oa-ann-pencil{width:auto;padding:0 10px}
+  #oa-ann-pencil .oa-ann-lbl{display:inline}
+}
+@media (prefers-color-scheme:dark) and (max-width:640px),(prefers-color-scheme:dark) and (pointer:coarse){
   :root:not([data-theme="light"]) #oa-ann-pill{background:color-mix(in oklab,var(--oa-surface) 92%,transparent);border-color:color-mix(in oklab,var(--oa-fg) 14%,transparent);box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 14px 36px rgba(0,0,0,.48)}
   :root:not([data-theme="light"]) .oa-ann-row-sub{border-bottom-color:color-mix(in oklab,var(--oa-fg) 10%,transparent)}
   :root:not([data-theme="light"]) .oa-ann-swatch[data-selected="true"]::after{box-shadow:0 0 0 2px var(--oa-surface),0 0 0 4px var(--sw)}

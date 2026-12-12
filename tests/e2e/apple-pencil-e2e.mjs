@@ -105,7 +105,10 @@ class CdpClient {
   }
 }
 
-async function launchChrome(userDataDir) {
+// coarse=true makes every renderer (the sandboxed frame too) report an iPad-like
+// primary pointer: (pointer:coarse) and (hover:none). Device emulation over CDP
+// does not reach the cross-origin frame's media queries.
+async function launchChrome(userDataDir, coarse = false) {
   const proc = spawn(
     findChrome(),
     [
@@ -118,6 +121,11 @@ async function launchChrome(userDataDir) {
       "--remote-debugging-port=0",
       "--window-size=1280,820",
       `--user-data-dir=${userDataDir}`,
+      ...(coarse
+        ? [
+            "--blink-settings=primaryPointerType=2,availablePointerTypes=2,primaryHoverType=1,availableHoverTypes=1",
+          ]
+        : []),
       "about:blank",
     ],
     { stdio: ["ignore", "ignore", "pipe"] },
@@ -218,48 +226,51 @@ async function main() {
       <script>window.__cvDowns=0;document.getElementById("cv").addEventListener("pointerdown",function(){window.__cvDowns++})</script>`,
     );
 
-    chrome = await launchChrome(chromeDir);
-    const { cdp } = chrome;
-    await cdp.send("Page.enable");
-    await cdp.send("Runtime.enable");
-    await cdp.send("Target.setAutoAttach", {
-      autoAttach: true,
-      waitForDebuggerOnStart: false,
-      flatten: true,
-    });
-
+    chrome = await launchChrome(chromeDir, true);
+    let { cdp } = chrome;
     const consoleErrors = [];
-    cdp.on("Runtime.consoleAPICalled", (p) => {
-      if (p.type === "error") {
-        consoleErrors.push(
-          p.args?.map((a) => a.value || a.description).join(" ") || "error",
-        );
-      }
-    });
-    cdp.on("Runtime.exceptionThrown", (p) => {
-      consoleErrors.push(p.exceptionDetails?.text || "exception");
-    });
-
     const iframeSessions = new Set();
     const frameContexts = new Map();
-    cdp.on("Target.attachedToTarget", async ({ sessionId, targetInfo }) => {
-      if (targetInfo?.type === "iframe") {
-        iframeSessions.add(sessionId);
-        await cdp.send("Runtime.enable", {}, sessionId).catch(() => {});
-      }
-    });
-    cdp.on("Target.detachedFromTarget", ({ sessionId }) => {
-      iframeSessions.delete(sessionId);
-    });
-    cdp.on("Runtime.executionContextCreated", ({ context }, sessionId) => {
-      if (
-        !sessionId &&
-        context.auxData?.isDefault &&
-        context.auxData?.frameId
-      ) {
-        frameContexts.set(context.auxData.frameId, context.id);
-      }
-    });
+    const wire = async () => {
+      await cdp.send("Page.enable");
+      await cdp.send("Runtime.enable");
+      await cdp.send("Target.setAutoAttach", {
+        autoAttach: true,
+        waitForDebuggerOnStart: false,
+        flatten: true,
+      });
+
+      cdp.on("Runtime.consoleAPICalled", (p) => {
+        if (p.type === "error") {
+          consoleErrors.push(
+            p.args?.map((a) => a.value || a.description).join(" ") || "error",
+          );
+        }
+      });
+      cdp.on("Runtime.exceptionThrown", (p) => {
+        consoleErrors.push(p.exceptionDetails?.text || "exception");
+      });
+
+      cdp.on("Target.attachedToTarget", async ({ sessionId, targetInfo }) => {
+        if (targetInfo?.type === "iframe") {
+          iframeSessions.add(sessionId);
+          await cdp.send("Runtime.enable", {}, sessionId).catch(() => {});
+        }
+      });
+      cdp.on("Target.detachedFromTarget", ({ sessionId }) => {
+        iframeSessions.delete(sessionId);
+      });
+      cdp.on("Runtime.executionContextCreated", ({ context }, sessionId) => {
+        if (
+          !sessionId &&
+          context.auxData?.isDefault &&
+          context.auxData?.frameId
+        ) {
+          frameContexts.set(context.auxData.frameId, context.id);
+        }
+      });
+    };
+    await wire();
 
     async function findFrameHandle(timeoutMs = 10000) {
       const deadline = Date.now() + timeoutMs;
@@ -404,11 +415,6 @@ async function main() {
 
     async function open(url, vp) {
       await setViewport(vp);
-      // Real touch input stays touch; mouse input must stay mouse/pen.
-      await cdp.send("Emulation.setEmitTouchEventsForMouse", {
-        enabled: false,
-        configuration: "desktop",
-      });
       await cdp.send("Page.navigate", { url });
       await sleep(900);
       const h = await findFrameHandle();
@@ -420,6 +426,11 @@ async function main() {
         `document.documentElement.dataset.theme=${JSON.stringify(vp.theme)}`,
       );
       await evalFrame(h, HELPERS);
+      // Real touch input stays touch; mouse input must stay mouse/pen.
+      await cdp.send("Emulation.setEmitTouchEventsForMouse", {
+        enabled: false,
+        configuration: "desktop",
+      });
       await sleep(150);
       return h;
     }
@@ -474,7 +485,8 @@ async function main() {
     if (SHOTS_ONLY) {
       // Same trusted pen input on any checkout; used for the "before" pictures.
       for (const [vpName, vp] of [
-        ["tablet-1024x768", TABLET],
+        ["ipad-1024x768", TABLET],
+        ["ipad-820x1180", { w: 820, h: 1180, mobile: true }],
         ["phone-390x844", PHONE],
       ]) {
         for (const theme of ["light", "dark"]) {
@@ -1054,7 +1066,11 @@ async function main() {
 
     // --- 10. Toggle fits: light + dark, tablet + phones, zero overflow ---
     for (const [vpName, vp] of [
-      ["tablet-1024x768", TABLET],
+      ["ipad-1024x768", TABLET],
+      ["ipad-768x1024", { w: 768, h: 1024, mobile: true }],
+      ["ipad-820x1180", { w: 820, h: 1180, mobile: true }],
+      ["ipad-1180x820", { w: 1180, h: 820, mobile: true }],
+      ["ipad-1366x1024", { w: 1366, h: 1024, mobile: true }],
       ["phone-390x844", PHONE],
       ["phone-375x667", { w: 375, h: 667, mobile: true }],
       ["phone-395x800", { w: 395, h: 800, mobile: true }],
@@ -1063,7 +1079,7 @@ async function main() {
     ]) {
       for (const theme of ["light", "dark"]) {
         fh = await open(`${ORIGIN}/a/${art.id}`, { ...vp, theme });
-        if (theme === "light" && vpName === "tablet-1024x768") {
+        if (theme === "light" && vpName === "ipad-1024x768") {
           await evalFrame(
             fh,
             `document.getElementById("oa-ann-clear").click();document.getElementById("oa-ann-clear").click()`,
@@ -1081,7 +1097,10 @@ async function main() {
           return { sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, left: r.left, right: r.right, bottom: r.bottom, vh: innerHeight,
             psw: pill.scrollWidth, pcw: pill.clientWidth, bw: br.width, bh: br.height, bl: br.left, brr: br.right, pressed: b.getAttribute("aria-pressed"),
             penMode: document.documentElement.classList.contains("oa-ann-pen-mode"), strokes: document.querySelectorAll("#oa-ann-svg path[data-stroke-id]").length,
-            rows: Array.from(pill.querySelectorAll(".oa-ann-row")).map((row) => row.scrollWidth - row.clientWidth) };
+            rows: Array.from(pill.querySelectorAll(".oa-ann-row")).map((row) => row.scrollWidth - row.clientWidth),
+            coarse: matchMedia("(pointer:coarse)").matches, centre: Math.abs((r.left + r.right) / 2 - document.documentElement.clientWidth / 2), pillH: r.height,
+            lbl: getComputedStyle(b.querySelector(".oa-ann-lbl")).display,
+            ctl: Array.from(pill.querySelectorAll("button")).filter((x) => getComputedStyle(x).display !== "none").map((x) => { const q = x.getBoundingClientRect(); return { id: x.id || x.className + (x.dataset.color || x.dataset.width || ""), l: q.left, t: q.top, r: q.right, b: q.bottom }; }) };
         })()`,
         );
         const host = await evalHost(
@@ -1091,7 +1110,7 @@ async function main() {
         assert.equal(m.penMode, true, `${tag}: trusted Pencil started Draw`);
         assert.equal(m.pressed, "true", `${tag}: toggle on`);
         assert.ok(
-          m.bw >= 30 && m.bh >= 18,
+          m.bw >= 30 && m.bh >= 34,
           `${tag}: toggle is visible and tappable (${m.bw}x${m.bh})`,
         );
         assert.ok(
@@ -1115,6 +1134,60 @@ async function main() {
           m.bl >= m.left && m.brr <= m.right,
           `${tag}: toggle inside the toolbar`,
         );
+        // Full touch dock: two rows, centred, every control present, big enough, none overlapping.
+        assert.equal(m.coarse, true, `${tag}: frame reports a coarse pointer`);
+        assert.ok(
+          m.pillH > 70 && m.centre <= 1,
+          `${tag}: 2-row dock centred (h=${m.pillH}, off-centre=${m.centre})`,
+        );
+        const ids = m.ctl.map((c) => c.id);
+        for (const need of [
+          "oa-ann-draw",
+          "oa-ann-eraser",
+          "oa-ann-pencil",
+          "oa-ann-undo",
+          "oa-ann-redo",
+          "oa-ann-hide",
+          "oa-ann-clear",
+          "oa-ann-done",
+        ]) {
+          assert.ok(ids.includes(need), `${tag}: ${need} visible`);
+        }
+        assert.equal(
+          ids.filter((id) => id.startsWith("oa-ann-swatch")).length,
+          4,
+          `${tag}: 4 colour swatches`,
+        );
+        assert.equal(
+          ids.filter((id) => id.startsWith("oa-ann-size")).length,
+          3,
+          `${tag}: 3 stroke sizes`,
+        );
+        for (const c of m.ctl) {
+          assert.ok(
+            c.b - c.t >= 34 && c.r - c.l >= 30,
+            `${tag}: ${c.id} is ${Math.round(c.r - c.l)}x${Math.round(c.b - c.t)}`,
+          );
+          assert.ok(
+            c.l >= m.left && c.r <= m.right,
+            `${tag}: ${c.id} inside the dock`,
+          );
+          for (const o of m.ctl) {
+            if (o !== c)
+              assert.ok(
+                c.r <= o.l + 0.5 ||
+                  o.r <= c.l + 0.5 ||
+                  c.b <= o.t + 0.5 ||
+                  o.b <= c.t + 0.5,
+                `${tag}: ${c.id} overlaps ${o.id}`,
+              );
+          }
+        }
+        assert.equal(
+          m.lbl !== "none",
+          vp.w > 640,
+          `${tag}: "Pencil only" label shown on tablets, icon only on phones`,
+        );
         await saveShot(`after-${tag}`);
         console.log(
           `  OK ${tag}: frame ${m.sw}/${m.cw}, toolbar [${Math.round(m.left)}..${Math.round(m.right)}], toggle ${Math.round(m.bw)}x${Math.round(m.bh)}, strokes ${m.strokes}`,
@@ -1129,13 +1202,58 @@ async function main() {
       }
     }
 
+    console.log(
+      "PASS 10: full touch dock fits in light + dark on iPads and phones.",
+    );
+
+    // --- 11. Desktop mouse (pointer: fine) keeps the compact bottom-right pill ---
+    chrome.cdp.close();
+    chrome.proc.kill("SIGKILL");
+    iframeSessions.clear();
+    frameContexts.clear();
+    chrome = await launchChrome(join(tmpDir, "chrome-fine"), false);
+    cdp = chrome.cdp;
+    await wire();
+    for (const theme of ["light", "dark"]) {
+      for (const [vpName, vp] of [
+        ["desktop-1280x800", { w: 1280, h: 800, mobile: false }],
+        ["desktop-1024x768", { w: 1024, h: 768, mobile: false }],
+      ]) {
+        fh = await open(`${ORIGIN}/a/${art.id}`, { ...vp, theme });
+        await evalFrame(fh, `document.getElementById("oa-ann-draw").click()`);
+        const d = await evalFrame(
+          fh,
+          `(() => { const pill = document.getElementById("oa-ann-pill"), r = pill.getBoundingClientRect();
+          return { coarse: matchMedia("(pointer:coarse)").matches, h: r.height, right: document.documentElement.clientWidth - r.right, bottom: innerHeight - r.bottom,
+            done: getComputedStyle(document.getElementById("oa-ann-done")).display, sizes: getComputedStyle(pill.querySelector(".oa-ann-sizes")).display,
+            dir: getComputedStyle(pill).flexDirection, font: getComputedStyle(document.getElementById("oa-ann-draw")).fontSize,
+            sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }; })()`,
+        );
+        const tag = `${vpName}-${theme}`;
+        assert.equal(d.coarse, false, `${tag}: fine pointer`);
+        assert.equal(d.dir, "row", `${tag}: single-row pill`);
+        assert.ok(
+          d.h < 40 && d.right === 16 && d.bottom === 16,
+          `${tag}: compact pill bottom-right (h=${d.h}, right=${d.right}, bottom=${d.bottom})`,
+        );
+        assert.equal(d.done, "none", `${tag}: no Done button`);
+        assert.equal(d.sizes, "none", `${tag}: no size picker`);
+        assert.equal(d.font, "11px");
+        assert.ok(d.sw <= d.cw, `${tag}: overflow`);
+        await saveShot(`after-${tag}`);
+        console.log(
+          `  OK ${tag}: compact pill ${Math.round(d.h)}px high, 16px from the corner`,
+        );
+        await evalFrame(fh, `document.getElementById("oa-ann-draw").click()`);
+      }
+    }
     assert.equal(
       consoleErrors.length,
       0,
       `Expected 0 console errors, got: ${JSON.stringify(consoleErrors)}`,
     );
     console.log(
-      "PASS 10: toggle fits in light + dark on tablet and phones. 0 console errors in the whole run.",
+      "PASS 11: desktop mouse keeps the compact pill. 0 console errors in the whole run.",
     );
   } finally {
     if (chrome) {

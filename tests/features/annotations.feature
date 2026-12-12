@@ -78,3 +78,9 @@ Feature: Whole-document drawing strokes, double-right-click quote comments, and 
     When the Pencil hovers without touching
     Then a ring in the ink colour follows the nib and hides on touch-down, on leaving the page, and over the toolbar
     And holding the barrel eraser button erases strokes without leaving Draw mode
+
+  Scenario: iPad gets the full touch drawing dock
+    Given a rendered artifact on a touch tablet (768px to 1366px wide, coarse pointer)
+    When the viewer draws with the Pencil
+    Then the centred two-row dock shows Draw, Erase, Pencil only, colours, stroke sizes, Undo, Redo, Hide, Clear, and Done with touch-sized targets and no overlap or overflow
+    And a desktop mouse (fine pointer) keeps the compact bottom-right pill

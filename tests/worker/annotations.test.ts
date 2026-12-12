@@ -751,6 +751,8 @@ describe("Apple Pencil pressure strokes", () => {
       'id="oa-ann-pencil"',
       "oa-ann-pencil-only",
       "touch-action:pan-x pan-y pinch-zoom",
+      // Full touch dock on any touch device (iPad), not only narrow screens.
+      "@media (max-width:640px),(pointer:coarse){",
       "html.oa-ann-pen-mode:not(.oa-ann-pencil-only)",
       "#oa-ann-nib",
       "getCoalescedEvents",
