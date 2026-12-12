@@ -3,6 +3,11 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/app";
 import { defaultAuthorizer } from "../../src/authorizer";
 import { keyAuthorizer, ownerHeaderKey } from "../../src/keys";
+import {
+  RIBBON_EDGE,
+  simplifyStroke,
+  strokeRibbonD,
+} from "../../src/stroke-geometry";
 import { sha256Hex } from "../../src/tokens";
 
 const BASE = "http://artifacts.test";
@@ -605,5 +610,160 @@ describe("Viewer iframe clipboard-write permission & annotations overlay wiring"
     ).text();
     expect(padFrameHtml).toContain("@media (pointer: coarse)");
     expect(padFrameHtml).toContain(".oa-pad-hint");
+  });
+});
+
+describe("Apple Pencil pressure strokes", () => {
+  async function postStroke(id: string, body: Record<string, unknown>) {
+    return exports.default.fetch(
+      new Request(`${BASE}/api/artifacts/${id}/annotations`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "stroke", ...body }),
+      }),
+    );
+  }
+
+  it("stores per-point pressure, exports a filled outline, and leaves fixed-width strokes unchanged", async () => {
+    const created = await createArtifact();
+    const legacy = await postStroke(created.id, {
+      color: "#ef4444",
+      width: 4,
+      points: [
+        { x: 10, y: 10 },
+        { x: 60, y: 40 },
+        { x: 120, y: 20 },
+      ],
+    });
+    expect(legacy.status).toBe(201);
+    const pressure = await postStroke(created.id, {
+      color: "#3b82f6",
+      width: 6,
+      points: [
+        { x: 200, y: 300, p: 0.104 },
+        { x: 240, y: 300, p: 0.9 },
+        { x: 280, y: 300, p: 0 },
+      ],
+    });
+    expect(pressure.status).toBe(201);
+
+    const data = (await (
+      await exports.default.fetch(
+        `${BASE}/api/artifacts/${created.id}/annotations`,
+      )
+    ).json()) as {
+      strokes: { points: { x: number; y: number; p?: number }[] }[];
+      drawingSvg: string;
+    };
+    expect(data.strokes[0].points).toEqual([
+      { x: 10, y: 10 },
+      { x: 60, y: 40 },
+      { x: 120, y: 20 },
+    ]);
+    expect(data.strokes[1].points).toEqual([
+      { x: 200, y: 300, p: 0.1 },
+      { x: 240, y: 300, p: 0.9 },
+      { x: 280, y: 300, p: 0 },
+    ]);
+    // Fixed-width stroke: byte-for-byte the pre-pressure export.
+    expect(data.drawingSvg).toContain(
+      'd="M 10 10 Q 60 40 90 30 L 120 20" fill="none" stroke="#ef4444" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>',
+    );
+    // Pressure stroke: closed filled outline with a thin round edge.
+    expect(data.drawingSvg).toMatch(
+      / Z" fill="#3b82f6" stroke="#3b82f6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"\/>/,
+    );
+  });
+
+  it("rejects pressure outside 0..1 or of the wrong type", async () => {
+    const created = await createArtifact();
+    for (const p of [1.5, -0.1, "0.5", null]) {
+      const res = await postStroke(created.id, {
+        points: [{ x: 1, y: 1, p }],
+      });
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it("builds an outline that is wider where pressure is higher", () => {
+    const flat = (p: number) =>
+      strokeRibbonD(
+        [
+          { x: 0, y: 100, p },
+          { x: 50, y: 100, p },
+          { x: 100, y: 100, p },
+        ],
+        10,
+      );
+    // Horizontal stroke: the outline's y extent is the filled width.
+    const spread = (d: string) => {
+      const ys = [...d.matchAll(/[ML] (-?[\d.]+) (-?[\d.]+)/g)].map((m) =>
+        Number(m[2]),
+      );
+      return Math.max(...ys) - Math.min(...ys);
+    };
+    expect(flat(1).endsWith(" Z")).toBe(true);
+    // Filled width + round edge = width * (0.3 + 1.4p).
+    expect(spread(flat(1)) + 10 * RIBBON_EDGE).toBeCloseTo(17, 5);
+    expect(spread(flat(0.5)) + 10 * RIBBON_EDGE).toBeCloseTo(10, 5);
+    expect(spread(flat(0))).toBe(0);
+    expect(strokeRibbonD([], 10)).toBe("");
+    expect(strokeRibbonD([{ x: 5, y: 5, p: 0.5 }], 10)).toBe("M 1.5 5 L 8.5 5");
+  });
+
+  it("simplifies dense strokes but keeps corners, pressure changes, and both ends", () => {
+    const line = Array.from({ length: 500 }, (_, i) => ({ x: i, y: 20 }));
+    expect(simplifyStroke(line, 0.35, 1900)).toEqual([line[0], line[499]]);
+
+    const corner = [
+      ...Array.from({ length: 100 }, (_, i) => ({ x: i, y: 0 })),
+      ...Array.from({ length: 100 }, (_, i) => ({ x: 100, y: i })),
+    ];
+    expect(simplifyStroke(corner, 0.35, 1900)).toEqual([
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 99 },
+    ]);
+
+    const press = line.map((pt, i) => ({ ...pt, p: i === 250 ? 1 : 0.2 }));
+    expect(simplifyStroke(press, 0.35, 1900)).toContainEqual({
+      x: 250,
+      y: 20,
+      p: 1,
+    });
+
+    const wave = Array.from({ length: 4000 }, (_, i) => ({
+      x: i,
+      y: Math.sin(i / 3) * 40,
+    }));
+    const capped = simplifyStroke(wave, 0.35, 1900);
+    expect(capped.length).toBeLessThanOrEqual(1900);
+    expect(capped[0]).toEqual(wave[0]);
+    expect(capped[capped.length - 1]).toEqual(wave[3999]);
+  });
+
+  it("ships the Pencil wiring in the frame and a working copy of the shared geometry", async () => {
+    const pub = await createArtifact();
+    const frameHtml = await (
+      await exports.default.fetch(`${BASE}/a/${pub.id}/frame`)
+    ).text();
+    for (const needle of [
+      'id="oa-ann-pencil"',
+      "oa-ann-pencil-only",
+      "touch-action:pan-x pan-y pinch-zoom",
+      "html.oa-ann-pen-mode:not(.oa-ann-pencil-only)",
+      "#oa-ann-nib",
+      "getCoalescedEvents",
+      'touchType==="stylus"',
+      "setPointerCapture",
+      "lostpointercapture",
+      "var strokeRibbonD=function strokeRibbonD(",
+      "var simplifyStroke=function simplifyStroke(",
+    ]) {
+      expect(frameHtml, needle).toContain(needle);
+    }
+    // The injected functions must not lean on bundler helpers that only exist in the Worker.
+    expect(frameHtml).not.toContain("__name(");
+    expect(frameHtml).not.toContain("__vite");
   });
 });

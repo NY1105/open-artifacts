@@ -45,3 +45,36 @@ Feature: Whole-document drawing strokes, double-right-click quote comments, and 
     And Draw and Eraser modes lock touch scrolling while active and restore normal scroll when Done is tapped
     And desktop viewports retain the single-row floating annotation pill unchanged
 
+  Scenario: Pressure strokes are stored and exported without changing fixed-width strokes
+    Given a published public HTML artifact
+    When a viewer posts a stroke whose points carry stylus pressure "p" between 0 and 1
+    Then the stroke is saved with its pressure and drawingSvg renders it as a filled variable-width outline
+    And a stroke without pressure is saved and exported exactly as before
+    And a pressure outside 0 to 1 is rejected with 400
+
+  Scenario: Apple Pencil draws while fingers scroll (Pencil-only mode)
+    Given a rendered artifact or scratchpad on a touch tablet
+    When the viewer touches plain content with the Pencil
+    Then Draw mode starts and the first down-stroke is captured
+    And Pencil-only mode turns on so the page allows finger pan and pinch-zoom and fingers leave no ink
+    And tapping the Pencil-only toggle lets fingers draw again
+    And a Pencil tap on a link, button, input, or the toolbar still clicks normally
+
+  Scenario: Palm rejection keeps resting hands from leaving marks
+    Given the viewer is drawing with the Pencil
+    When a touch lands during the stroke, within the cooldown after the Pencil lifts, or with a very large contact area
+    Then no stroke is created for that touch
+    And a touch stroke that began before the Pencil landed is discarded
+
+  Scenario: Pencil strokes are smooth, pressure-sensitive, and never stuck
+    Given the viewer draws with the Pencil
+    When pointermove events carry coalesced sub-frame samples and varying pressure
+    Then every sample at least 1px apart is captured and the stroke renders tapered
+    And a Pencil with flat pressure draws a normal fixed-width stroke
+    And pointercancel or lost pointer capture removes the unfinished stroke and leaves drawing usable
+
+  Scenario: Pencil hover preview and barrel eraser
+    Given the viewer holds the Pencil above the artifact
+    When the Pencil hovers without touching
+    Then a ring in the ink colour follows the nib and hides on touch-down, on leaving the page, and over the toolbar
+    And holding the barrel eraser button erases strokes without leaving Draw mode

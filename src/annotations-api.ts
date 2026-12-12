@@ -15,6 +15,7 @@ import {
   SCRATCHPAD_ID,
 } from "./sketchpad";
 import type { AnnotationRecord, ArtifactRecord } from "./store";
+import { RIBBON_EDGE, strokeRibbonD } from "./stroke-geometry";
 import { generateWriteToken, sha256Hex, timingSafeEqual } from "./tokens";
 import { escapeHtml } from "./wrap";
 
@@ -37,6 +38,9 @@ const encoder = new TextEncoder();
 export interface StrokePoint {
   x: number;
   y: number;
+  // Optional stylus pressure, 0..1. Present on every point of a pressure
+  // stroke and absent on fixed-width strokes.
+  p?: number;
 }
 
 export interface StrokeBBox {
@@ -190,7 +194,23 @@ function validateStroke(
     }
     const x = round1((pt as StrokePoint).x);
     const y = round1((pt as StrokePoint).y);
-    points.push({ x, y });
+    const pRaw = (pt as Record<string, unknown>).p;
+    if (pRaw === undefined) {
+      points.push({ x, y });
+    } else if (
+      typeof pRaw === "number" &&
+      Number.isFinite(pRaw) &&
+      pRaw >= 0 &&
+      pRaw <= 1
+    ) {
+      points.push({ x, y, p: Math.round(pRaw * 100) / 100 });
+    } else {
+      return {
+        ok: false,
+        status: 400,
+        error: "stroke point pressure must be a number between 0 and 1",
+      };
+    }
     if (x < minX) minX = x;
     if (y < minY) minY = y;
     if (x > maxX) maxX = x;
@@ -450,11 +470,17 @@ export function buildAnnotationsSvg(
   ];
 
   for (const s of strokes) {
-    const d = strokePathD(s.points);
     const color = HEX_COLOR_RE.test(s.color) ? s.color : "#ef4444";
     const sectionAttr = s.section
       ? ` data-section="${escapeHtml(s.section)}"`
       : "";
+    if (s.points.some((pt) => typeof pt.p === "number")) {
+      parts.push(
+        `<path data-stroke-id="${escapeHtml(s.id)}"${sectionAttr} d="${strokeRibbonD(s.points, s.width)}" fill="${color}" stroke="${color}" stroke-width="${round1(s.width * RIBBON_EDGE)}" stroke-linecap="round" stroke-linejoin="round"/>`,
+      );
+      continue;
+    }
+    const d = strokePathD(s.points);
     parts.push(
       `<path data-stroke-id="${escapeHtml(s.id)}"${sectionAttr} d="${d}" fill="none" stroke="${color}" stroke-width="${s.width}" stroke-linecap="round" stroke-linejoin="round"/>`,
     );
