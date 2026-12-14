@@ -7,6 +7,8 @@
 // messages by window identity (e.source === frame.contentWindow) and constructs
 // every URL from its serve-time artifactId.
 
+import { RIBBON_EDGE, simplifyStroke, strokeRibbonD } from "./stroke-geometry";
+
 function jsonForScript(value: unknown): string {
   return JSON.stringify(value).replaceAll("<", "\\u003c");
 }
@@ -125,12 +127,15 @@ export const HOST_CLIPBOARD_RELAY_SCRIPT = `
 
 export const FRAME_ANNOTATIONS_CSS = `
 html.oa-ann-drawing,html.oa-ann-drawing *{cursor:crosshair!important;user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none}
-html.oa-ann-pen-mode,html.oa-ann-pen-mode body,html.oa-ann-pen-mode *{cursor:crosshair;touch-action:none!important;user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none}
+html.oa-ann-pen-mode,html.oa-ann-pen-mode body,html.oa-ann-pen-mode *{cursor:crosshair;user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none}
+html.oa-ann-pen-mode:not(.oa-ann-pencil-only),html.oa-ann-pen-mode:not(.oa-ann-pencil-only) body,html.oa-ann-pen-mode:not(.oa-ann-pencil-only) *,html.oa-ann-eraser-mode:not(.oa-ann-pencil-only),html.oa-ann-eraser-mode:not(.oa-ann-pencil-only) body,html.oa-ann-eraser-mode:not(.oa-ann-pencil-only) *{touch-action:none!important}
+html.oa-ann-pen-mode.oa-ann-pencil-only,html.oa-ann-pen-mode.oa-ann-pencil-only body,html.oa-ann-eraser-mode.oa-ann-pencil-only,html.oa-ann-eraser-mode.oa-ann-pencil-only body{touch-action:pan-x pan-y pinch-zoom}
 html.oa-ann-pen-mode,html.oa-ann-pen-mode body,html.oa-ann-eraser-mode,html.oa-ann-eraser-mode body{overscroll-behavior:none}
-html.oa-ann-eraser-mode,html.oa-ann-eraser-mode body,html.oa-ann-eraser-mode *{cursor:none!important;touch-action:none!important;user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none}
+html.oa-ann-eraser-mode,html.oa-ann-eraser-mode body,html.oa-ann-eraser-mode *{cursor:none!important;user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none}
 html.oa-ann-pen-mode #oa-ann-pill,html.oa-ann-pen-mode #oa-ann-pill *,html.oa-ann-pen-mode .oa-ann-popover,html.oa-ann-pen-mode .oa-ann-popover *,html.oa-ann-eraser-mode #oa-ann-pill,html.oa-ann-eraser-mode #oa-ann-pill *,html.oa-ann-eraser-mode .oa-ann-popover,html.oa-ann-eraser-mode .oa-ann-popover *{cursor:auto!important;touch-action:manipulation!important;user-select:auto!important;-webkit-user-select:auto!important}
 html.oa-ann-pen-mode #oa-ann-pill button,html.oa-ann-pen-mode .oa-ann-popover button,html.oa-ann-eraser-mode #oa-ann-pill button,html.oa-ann-eraser-mode .oa-ann-popover button{cursor:pointer!important}
 #oa-ann-eraser-cursor{position:fixed;top:0;left:0;width:28px;height:28px;border-radius:999px;border:2px solid #ef4444;background:rgba(239,68,68,.12);box-shadow:0 0 0 1px rgba(255,255,255,.75);pointer-events:none;z-index:2147483646;transform:translate(-50%,-50%);display:none}
+#oa-ann-nib{position:fixed;top:0;left:0;border-radius:999px;border:1.5px solid currentColor;background:color-mix(in oklab,currentColor 22%,transparent);box-shadow:0 0 0 1px rgba(255,255,255,.75);pointer-events:none;z-index:2147483646;transform:translate(-50%,-50%);display:none;box-sizing:border-box}
 #oa-ann-svg path.oa-ann-stroke-hit{opacity:.38}
 ::highlight(oa-ann-quotes){background-color:rgba(239,68,68,.18);color:inherit}
 ::highlight(oa-ann-quote-active){background-color:rgba(239,68,68,.36);color:inherit}
@@ -168,15 +173,18 @@ html.oa-ann-pen-mode #oa-ann-pill button,html.oa-ann-pen-mode .oa-ann-popover bu
 .oa-ann-row,.oa-ann-group{display:contents}
 #oa-ann-draw{order:1}
 #oa-ann-eraser{order:2}
-.oa-ann-swatch{order:3;width:16px;height:16px;border-radius:999px;border:2px solid transparent;padding:0;cursor:pointer;flex-shrink:0;background:var(--sw);transition:transform .1s ease}
+#oa-ann-pencil{order:3}
+#oa-ann-pencil[aria-pressed="true"]{background:color-mix(in oklab,var(--oa-fg) 12%,transparent);color:var(--oa-fg)}
+#oa-ann-pencil[aria-pressed="false"]{color:var(--oa-muted)}
+.oa-ann-swatch{order:4;width:16px;height:16px;border-radius:999px;border:2px solid transparent;padding:0;cursor:pointer;flex-shrink:0;background:var(--sw);transition:transform .1s ease}
 .oa-ann-swatch:hover{transform:scale(1.15)}
 .oa-ann-swatch[data-selected="true"]{border-color:var(--oa-fg);transform:scale(1.12)}
-.oa-ann-sub-sep{order:4}
-.oa-ann-count{order:5;font-variant-numeric:tabular-nums;color:var(--oa-muted);font-size:11px;padding:0 3px}
-#oa-ann-undo{order:6}
-#oa-ann-redo{order:7}
-#oa-ann-hide{order:8}
-#oa-ann-clear{order:9}
+.oa-ann-sub-sep{order:5}
+.oa-ann-count{order:6;font-variant-numeric:tabular-nums;color:var(--oa-muted);font-size:11px;padding:0 3px}
+#oa-ann-undo{order:7}
+#oa-ann-redo{order:8}
+#oa-ann-hide{order:9}
+#oa-ann-clear{order:10}
 .oa-ann-sep{width:1px;height:16px;background:var(--oa-border);margin:0 2px;flex-shrink:0}
 .oa-ann-pill-btn{appearance:none;border:none;background:transparent;color:var(--oa-fg);font-family:var(--oa-font);font-size:11px;font-weight:500;padding:4px 7px;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;line-height:1;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 .oa-ann-pill-btn svg{width:13px;height:13px;display:block;flex-shrink:0}
@@ -188,7 +196,7 @@ html.oa-ann-pen-mode #oa-ann-pill button,html.oa-ann-pen-mode .oa-ann-popover bu
 #oa-ann-pill [hidden]{display:none!important}
 .oa-ann-size{appearance:none;border:none;background:transparent;color:var(--oa-muted);padding:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 .oa-ann-size-dot{display:block;border-radius:999px;background:currentColor;transition:transform .12s ease,background-color .12s ease}
-@media (max-width:640px){
+@media (max-width:640px),(pointer:coarse){
   #oa-ann-pill{left:50%;right:auto;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom,0px));flex-direction:column;align-items:stretch;gap:0;padding:0;width:min(384px,calc(100% - 16px));max-width:calc(100vw - 16px);border-radius:18px;background:color-mix(in oklab,var(--oa-bg) 93%,transparent);-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);border:1px solid color-mix(in oklab,var(--oa-border) 82%,var(--oa-fg) 10%);box-shadow:0 1px 2px rgba(0,0,0,.06),0 12px 32px -4px rgba(0,0,0,.18)}
   :root[data-theme="dark"] #oa-ann-pill{background:color-mix(in oklab,var(--oa-surface) 92%,transparent);border-color:color-mix(in oklab,var(--oa-fg) 14%,transparent);box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 14px 36px rgba(0,0,0,.48)}
   #oa-ann-pill[data-active="false"]{width:auto;border-radius:999px}
@@ -227,6 +235,9 @@ html.oa-ann-pen-mode #oa-ann-pill button,html.oa-ann-pen-mode .oa-ann-popover bu
   #oa-ann-pill[data-active="false"] #oa-ann-draw,#oa-ann-pill[data-active="false"] #oa-ann-eraser{height:38px;padding:0 13px;border-radius:999px}
   #oa-ann-draw[aria-pressed="true"]{background:var(--oa-ink);color:var(--oa-ink-on);box-shadow:0 1px 3px rgba(0,0,0,.18)}
   #oa-ann-eraser[aria-pressed="true"]{background:var(--oa-fg);color:var(--oa-bg);box-shadow:0 1px 3px rgba(0,0,0,.18)}
+  #oa-ann-pencil{width:34px;height:34px;padding:0;justify-content:center;border-radius:9px}
+  #oa-ann-pencil svg{width:16px;height:16px}
+  #oa-ann-pencil .oa-ann-lbl{display:none}
   #oa-ann-undo,#oa-ann-redo{width:38px;height:38px;padding:0;justify-content:center;border-radius:10px}
   #oa-ann-undo svg,#oa-ann-redo svg{width:17px;height:17px}
   #oa-ann-undo .oa-ann-lbl,#oa-ann-redo .oa-ann-lbl{display:none}
@@ -245,7 +256,13 @@ html.oa-ann-pen-mode #oa-ann-pill button,html.oa-ann-pen-mode .oa-ann-popover bu
   #oa-ann-done:hover:not(:disabled){background:color-mix(in oklab,var(--oa-fg) 88%,var(--oa-bg))}
   #oa-ann-pill[data-active="false"] #oa-ann-done{display:none}
 }
-@media (max-width:640px) and (prefers-color-scheme:dark){
+@media (max-width:379px){#oa-ann-pill[data-pencil="true"] #oa-ann-draw span,#oa-ann-pill[data-pencil="true"] #oa-ann-eraser span{display:none}}
+@media (min-width:641px) and (pointer:coarse){
+  #oa-ann-pill{width:min(440px,calc(100% - 24px))}
+  #oa-ann-pencil{width:auto;padding:0 10px}
+  #oa-ann-pencil .oa-ann-lbl{display:inline}
+}
+@media (prefers-color-scheme:dark) and (max-width:640px),(prefers-color-scheme:dark) and (pointer:coarse){
   :root:not([data-theme="light"]) #oa-ann-pill{background:color-mix(in oklab,var(--oa-surface) 92%,transparent);border-color:color-mix(in oklab,var(--oa-fg) 14%,transparent);box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 14px 36px rgba(0,0,0,.48)}
   :root:not([data-theme="light"]) .oa-ann-row-sub{border-bottom-color:color-mix(in oklab,var(--oa-fg) 10%,transparent)}
   :root:not([data-theme="light"]) .oa-ann-swatch[data-selected="true"]::after{box-shadow:0 0 0 2px var(--oa-surface),0 0 0 4px var(--sw)}
@@ -260,6 +277,15 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
   var COLORS=["#ef4444","#f59e0b","#3b82f6","#10b981"];
   var ERASER_RADIUS=14;
   var MAX_HISTORY=100;
+  // Palm rejection knobs. Not calibrated on a real iPad yet: a fingertip can
+  // report 40-50px of contact, so the size limit sits well above that.
+  var PALM_COOLDOWN_MS=400;
+  var PALM_MIN_SIZE=60;
+  var MAX_LIVE_PEN_POINTS=6000;
+  var MAX_SAVED_PEN_POINTS=1900;
+  var RIBBON_EDGE=${RIBBON_EDGE};
+  var strokeRibbonD=${strokeRibbonD.toString()};
+  var simplifyStroke=${simplifyStroke.toString()};
   var state={
     strokes:[],
     comments:[],
@@ -270,6 +296,8 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
     hidden:false,
     penMode:false,
     eraserMode:false,
+    pencilOnly:false,
+    penSeen:false,
     canClearAll:false,
     clearArmedUntil:0
   };
@@ -286,6 +314,23 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
     });
   }
   function round1(n){return Math.round(n*10)/10}
+  function hasPressure(pts){return !!(pts&&pts.length&&typeof pts[0].p==="number")}
+  // Fixed-width strokes keep the original stroked centre line; pressure strokes
+  // are a filled outline with a thin round edge.
+  function setStrokeGeom(el,pts,color,width,ribbon){
+    if(ribbon){
+      el.setAttribute("d",strokeRibbonD(pts,width));
+      el.setAttribute("fill",color);
+      el.setAttribute("stroke-width",String(round1(width*RIBBON_EDGE)));
+    }else{
+      el.setAttribute("d",pathD(pts));
+      el.setAttribute("fill","none");
+      el.setAttribute("stroke-width",String(width));
+    }
+    el.setAttribute("stroke",color);
+    el.setAttribute("stroke-linecap","round");
+    el.setAttribute("stroke-linejoin","round");
+  }
   function docDims(){
     var de=document.documentElement,b=document.body;
     var cw=de?de.clientWidth:(window.innerWidth||1);
@@ -464,12 +509,7 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
   function createStrokePathEl(stroke){
     var p=document.createElementNS(SVG_NS,"path");
     p.setAttribute("data-stroke-id",stroke.id);
-    p.setAttribute("d",pathD(stroke.points));
-    p.setAttribute("fill","none");
-    p.setAttribute("stroke",stroke.color||"#ef4444");
-    p.setAttribute("stroke-width",String(stroke.width||3));
-    p.setAttribute("stroke-linecap","round");
-    p.setAttribute("stroke-linejoin","round");
+    setStrokeGeom(p,stroke.points,stroke.color||"#ef4444",stroke.width||3,hasPressure(stroke.points));
     return p;
   }
 
@@ -804,6 +844,28 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
   eraserCursor.id="oa-ann-eraser-cursor";
   document.documentElement.appendChild(eraserCursor);
 
+  var nib=document.createElement("div");
+  nib.id="oa-ann-nib";
+  document.documentElement.appendChild(nib);
+  function hideNib(){nib.style.display="none"}
+
+  function setPencilOnly(on){
+    state.pencilOnly=!!on;
+    document.documentElement.classList.toggle("oa-ann-pencil-only",state.pencilOnly);
+    pencilBtn.setAttribute("aria-pressed",state.pencilOnly?"true":"false");
+    pencilBtn.title=state.pencilOnly
+      ?"Pencil only: fingers scroll and zoom. Tap to draw with fingers too."
+      :"Fingers draw too. Tap so only the Pencil draws.";
+  }
+  // First Pencil stroke: show the toggle and let fingers scroll instead of draw.
+  function notePen(){
+    if(state.penSeen)return;
+    state.penSeen=true;
+    pencilBtn.hidden=false;
+    pill.setAttribute("data-pencil","true");
+    setPencilOnly(true);
+  }
+
   function syncInkVars(){
     pill.style.setProperty("--oa-ink",state.color);
     pill.style.setProperty("--oa-ink-on",state.color==="#f59e0b"?"#18181b":"#ffffff");
@@ -870,6 +932,15 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
   eraserBtn.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg><span>Erase</span>';
   eraserBtn.addEventListener("click",function(){setEraserMode(!state.eraserMode)});
   toolsGroup.appendChild(eraserBtn);
+
+  var pencilBtn=document.createElement("button");
+  pencilBtn.type="button";pencilBtn.id="oa-ann-pencil";pencilBtn.className="oa-ann-pill-btn";
+  pencilBtn.setAttribute("aria-label","Pencil only");
+  pencilBtn.setAttribute("aria-pressed","false");
+  pencilBtn.hidden=true;
+  pencilBtn.innerHTML='<svg class="oa-ann-mobile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19 7-7 3 3-7 7z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18z"/><path d="m2 2 7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg><span class="oa-ann-lbl">Pencil only</span>';
+  pencilBtn.addEventListener("click",function(){setPencilOnly(!state.pencilOnly)});
+  toolsGroup.appendChild(pencilBtn);
 
   var swatches=[];
   COLORS.forEach(function(c){
@@ -1194,6 +1265,22 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
     return !!(el.closest&&el.closest('[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"]'));
   }
 
+  // Things a Pencil tap should still click or focus instead of drawing on.
+  // The sketchpad sheet is the exception: its whole body is editable, and the
+  // Pencil is for sketching there (a finger tap still places the caret).
+  function isInteractiveTarget(el){
+    if(!el||!el.closest)return false;
+    if(el.closest('a[href],button,input,textarea,select,label,summary,video,audio,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="switch"],[role="slider"],[onclick]'))return true;
+    return isEditableTarget(el)&&!el.closest("#oa-pad-sheet");
+  }
+
+  function hasStylusTouch(list){
+    for(var i=0;list&&i<list.length;i++){
+      if(list[i].touchType==="stylus")return true;
+    }
+    return false;
+  }
+
   function ptSegDistSq(px,py,x1,y1,x2,y2){
     var dx=x2-x1,dy=y2-y1;
     var lenSq=dx*dx+dy*dy;
@@ -1296,30 +1383,44 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
     document.documentElement.classList.add("oa-ann-drawing");
     closePopover();
     var p=document.createElementNS(SVG_NS,"path");
-    p.setAttribute("fill","none");
-    p.setAttribute("stroke",state.color);
-    p.setAttribute("stroke-width",String(state.width));
-    p.setAttribute("stroke-linecap","round");
-    p.setAttribute("stroke-linejoin","round");
-    p.setAttribute("d",pathD(gesture.points));
-    svg.appendChild(p);
     gesture.pathEl=p;
+    drawLive(gesture);
+    svg.appendChild(p);
     updatePill();
+  }
+
+  // Real pressure, not the flat 0 or constant 0.5 that mice and plain styluses report.
+  function pressureVaries(g){return !!g.pen&&g.pMax-g.pMin>=0.05}
+
+  // ponytail: rebuilds the whole path each frame, like pathD always did. Draw
+  // only the tail if very long Pencil strokes ever stutter.
+  function drawLive(g){
+    setStrokeGeom(g.pathEl,g.points,state.color,state.width,pressureVaries(g));
+  }
+
+  function gesturePoint(g,x,y,pressure){
+    if(!g.pen)return {x:x,y:y};
+    var p=Math.round(Math.max(0,Math.min(1,pressure||0))*100)/100;
+    if(p<g.pMin)g.pMin=p;
+    if(p>g.pMax)g.pMax=p;
+    return {x:x,y:y,p:p};
   }
 
   function schedulePathRedraw(){
     if(rafId||!gesture||!gesture.pathEl)return;
     rafId=requestAnimationFrame(function(){
       rafId=0;
-      if(gesture&&gesture.pathEl){
-        gesture.pathEl.setAttribute("d",pathD(gesture.points));
-      }
+      if(gesture&&gesture.pathEl)drawLive(gesture);
     });
   }
 
   function finishStroke(g){
     var pts=g.points;
     if(!pts||pts.length===0)return;
+    if(g.pen){
+      if(!pressureVaries(g))pts=pts.map(function(pt){return {x:pt.x,y:pt.y}});
+      pts=simplifyStroke(pts,0.35,MAX_SAVED_PEN_POINTS);
+    }
     var minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
     for(var i=0;i<pts.length;i++){
       if(pts[i].x<minX)minX=pts[i].x;
@@ -1375,28 +1476,68 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
     e.preventDefault();
   },true);
 
+  var penPointerId=null;
+  var lastPenUp=0;
+
+  // A resting palm: any touch while the Pencil is down or just lifted, or a
+  // very large contact once a Pencil has been used on this page.
+  function isPalmTouch(e){
+    if(penPointerId!==null||Date.now()-lastPenUp<PALM_COOLDOWN_MS)return true;
+    return state.penSeen&&((e.width||0)>PALM_MIN_SIZE||(e.height||0)>PALM_MIN_SIZE);
+  }
+
+  function capturePointer(e){
+    // Safari can throw here (pointer already gone); the window listeners still follow the stroke.
+    try{document.documentElement.setPointerCapture(e.pointerId)}catch(err){}
+  }
+
   document.addEventListener("pointerdown",function(e){
+    hideNib();
     if(isOwnUi(e.target))return;
     if(activePopover&&!activePopover.contains(e.target)&&e.button===0&&!state.penMode&&!state.eraserMode){
       closePopover();
     }
+    var isPenPtr=e.pointerType==="pen";
+    var isTouch=e.pointerType==="touch";
     var isRight=e.button===2&&!e.shiftKey;
-    if(state.eraserMode&&(e.button===0||isRight||e.pointerType==="touch"||e.pointerType==="pen")){
+    var barrel=isPenPtr&&(e.button===5||(e.buttons&32)!==0);
+    // Palm or, in Pencil-only mode, any finger: leave it to the browser (scroll, pinch-zoom).
+    if(isTouch&&(state.penMode||state.eraserMode)&&(state.pencilOnly||isPalmTouch(e)))return;
+    // Direct Pencil-to-draw: the Pencil starts drawing on plain content without tapping Draw first.
+    if(isPenPtr&&!barrel&&e.button===0&&!state.penMode&&!state.eraserMode){
+      if(isInteractiveTarget(e.target))return;
+      setPenMode(true);
+    }
+    var erase=barrel||(state.eraserMode&&(e.button===0||isRight||isTouch||isPenPtr));
+    var isPen=!erase&&state.penMode&&(e.button===0||isTouch||isPenPtr);
+    if(!erase&&!isRight&&!isPen)return;
+    // The palm often lands before the tip: drop whatever that touch started.
+    if(isPenPtr&&gesture&&gesture.pointerType==="touch")finishGesture(true,0,0);
+    if(isPenPtr){
+      notePen();
+      penPointerId=e.pointerId;
+      capturePointer(e);
+    }
+    // Canvas artifacts pan on every pointerdown; a stroke must not also drag the camera.
+    if(window.__oaMode==="canvas"&&(erase||isPen))e.stopPropagation();
+
+    if(erase){
       e.preventDefault();
       syncSize();
       var ex=round1(e.pageX),ey=round1(e.pageY);
       gesture={
         erasing:true,
+        barrel:barrel&&!state.eraserMode,
         pointerId:e.pointerId,
+        pointerType:e.pointerType,
         lastX:ex,
         lastY:ey,
         erased:[]
       };
+      if(gesture.barrel)moveEraserCursor(e);
       sweepErase(ex,ey,ex,ey,gesture.erased);
       return;
     }
-    var isPen=state.penMode&&(e.button===0||e.pointerType==="touch"||e.pointerType==="pen");
-    if(!isRight&&!isPen)return;
 
     syncSize();
     var px=round1(e.pageX),py=round1(e.pageY);
@@ -1404,15 +1545,20 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
     gesture={
       isRight:isRight,
       pointerId:e.pointerId,
+      pointerType:e.pointerType,
+      pen:isPenPtr,
+      pMin:1,
+      pMax:0,
       startX:px,
       startY:py,
       startTime:Date.now(),
       drawing:false,
-      points:[{x:px,y:py}],
+      points:[],
       pathEl:null,
       timer:null,
       selection:selSnap
     };
+    gesture.points.push(gesturePoint(gesture,px,py,e.pressure));
     if(isPen){
       e.preventDefault();
       enterDraw();
@@ -1421,60 +1567,95 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
     }
   },true);
 
-  // Prevent single-finger page scroll/rubber-band on iOS/touch devices while Draw or Eraser is active.
+  // iPadOS Safari scrolls, rubber-bands and starts Scribble from touch events, not
+  // pointer events, so a Pencil stroke has to be claimed here as well.
+  document.addEventListener("touchstart",function(e){
+    if(!e.cancelable||isOwnUi(e.target)||!hasStylusTouch(e.changedTouches))return;
+    if(state.penMode||state.eraserMode||!isInteractiveTarget(e.target))e.preventDefault();
+  },{capture:true,passive:false});
+
+  // Block page scroll while a stroke is in progress. In Draw/Eraser mode block it
+  // for every touch, unless Pencil-only is on: then fingers scroll and only the Pencil is held.
   document.addEventListener("touchmove",function(e){
-    if(isOwnUi(e.target))return;
-    if(state.penMode||state.eraserMode||(gesture&&(gesture.drawing||gesture.erasing))){
-      if(e.cancelable)e.preventDefault();
+    if(isOwnUi(e.target)||!e.cancelable)return;
+    var active=gesture&&(gesture.drawing||gesture.erasing);
+    var mode=state.penMode||state.eraserMode;
+    if(active||(mode&&(!state.pencilOnly||hasStylusTouch(e.touches)))){
+      e.preventDefault();
     }
   },{capture:true,passive:false});
 
+  function moveEraserCursor(e){
+    eraserCursor.style.display="block";
+    eraserCursor.style.left=e.clientX+"px";
+    eraserCursor.style.top=e.clientY+"px";
+  }
+
   window.addEventListener("pointermove",function(e){
+    var mine=gesture&&e.pointerId===gesture.pointerId;
+    if(mine&&gesture.erasing){
+      if(state.eraserMode||gesture.barrel)moveEraserCursor(e);
+      var enx=round1(e.pageX),eny=round1(e.pageY);
+      sweepErase(gesture.lastX,gesture.lastY,enx,eny,gesture.erased);
+      gesture.lastX=enx;
+      gesture.lastY=eny;
+      return;
+    }
     if(state.eraserMode){
-      if(isOwnUi(e.target)||(e.pointerType==="touch"&&!(gesture&&gesture.erasing))){
+      if(isOwnUi(e.target)||e.pointerType==="touch"){
         eraserCursor.style.display="none";
         clearEraseHover();
       }else{
-        eraserCursor.style.display="block";
-        eraserCursor.style.left=e.clientX+"px";
-        eraserCursor.style.top=e.clientY+"px";
-      }
-      if(gesture&&gesture.erasing&&e.pointerId===gesture.pointerId){
-        var enx=round1(e.pageX),eny=round1(e.pageY);
-        sweepErase(gesture.lastX,gesture.lastY,enx,eny,gesture.erased);
-        gesture.lastX=enx;
-        gesture.lastY=eny;
-        return;
-      }
-      if(!isOwnUi(e.target)){
+        moveEraserCursor(e);
         updateEraseHover(round1(e.pageX),round1(e.pageY));
       }
       return;
     }
-    if(!gesture||e.pointerId!==gesture.pointerId)return;
-    var px=round1(e.pageX),py=round1(e.pageY);
-    if(!gesture.drawing){
-      var dist=Math.hypot(px-gesture.startX,py-gesture.startY);
-      if(dist>=4){
+    // Pencil hover: a ring the size of the nib, in the ink colour.
+    if(e.pointerType==="pen"&&e.buttons===0&&!gesture){
+      if(isOwnUi(e.target)||isInteractiveTarget(e.target)){hideNib();return}
+      var d=Math.max(8,round1(state.width*1.7));
+      nib.style.width=d+"px";
+      nib.style.height=d+"px";
+      nib.style.color=state.color;
+      nib.style.left=e.clientX+"px";
+      nib.style.top=e.clientY+"px";
+      nib.style.display="block";
+      return;
+    }
+    if(!mine)return;
+    // 120/240Hz Pencil samples arrive bundled into one event per frame.
+    var evs=null;
+    if(gesture.pen&&typeof e.getCoalescedEvents==="function"){
+      try{evs=e.getCoalescedEvents()}catch(err){}
+    }
+    if(!evs||!evs.length)evs=[e];
+    var minStep=gesture.pen?1:1.5;
+    var cap=gesture.pen?MAX_LIVE_PEN_POINTS:1990;
+    var added=false;
+    for(var i=0;i<evs.length;i++){
+      var ev=evs[i];
+      var px=round1(ev===e?e.pageX:ev.clientX+window.scrollX);
+      var py=round1(ev===e?e.pageY:ev.clientY+window.scrollY);
+      if(!gesture.drawing){
+        if(Math.hypot(px-gesture.startX,py-gesture.startY)<4)continue;
         enterDraw();
-      }else{
-        return;
+      }
+      var last=gesture.points[gesture.points.length-1];
+      if(Math.hypot(px-last.x,py-last.y)>=minStep&&gesture.points.length<cap){
+        gesture.points.push(gesturePoint(gesture,px,py,ev.pressure));
+        added=true;
       }
     }
-    var last=gesture.points[gesture.points.length-1];
-    if(Math.hypot(px-last.x,py-last.y)>=1.5&&gesture.points.length<1990){
-      gesture.points.push({x:px,y:py});
-      schedulePathRedraw();
-    }
+    if(added)schedulePathRedraw();
   },true);
 
-  function endGesture(e,cancelled){
-    if(!gesture||e.pointerId!==gesture.pointerId)return;
+  function finishGesture(cancelled,pageX,pageY,pointerType){
     var g=gesture;
     gesture=null;
     if(g.erasing){
       lastRightClick=null;
-      if(e.pointerType==="touch"){
+      if(pointerType==="touch"||g.barrel||cancelled){
         eraserCursor.style.display="none";
         clearEraseHover();
       }
@@ -1498,14 +1679,13 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
         updatePill();
         return;
       }
-      if(g.pathEl)g.pathEl.setAttribute("d",pathD(g.points));
       finishStroke(g);
       return;
     }
 
     if(!g.isRight||cancelled)return;
     var now=Date.now();
-    var px=round1(e.pageX),py=round1(e.pageY);
+    var px=round1(pageX),py=round1(pageY);
     if(
       lastRightClick&&
       (now-lastRightClick.time)<=350&&
@@ -1530,9 +1710,21 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
     }
   }
 
+  function endGesture(e,cancelled){
+    if(e.pointerId===penPointerId){
+      penPointerId=null;
+      lastPenUp=Date.now();
+    }
+    if(!gesture||e.pointerId!==gesture.pointerId)return;
+    finishGesture(cancelled,e.pageX,e.pageY,e.pointerType);
+  }
+
   window.addEventListener("pointerup",function(e){endGesture(e,false)},true);
   window.addEventListener("pointercancel",function(e){endGesture(e,true)},true);
+  // Capture lost with no pointerup (system gesture, app switch): never leave a stroke stuck.
+  window.addEventListener("lostpointercapture",function(e){endGesture(e,true)},true);
   document.addEventListener("pointerleave",function(){
+    hideNib();
     if(state.eraserMode){
       eraserCursor.style.display="none";
       clearEraseHover();
