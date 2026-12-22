@@ -8,7 +8,7 @@
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { AppContext } from "./api";
-import { bearerToken, parseVersionParam, storeFrom } from "./api";
+import { bearerToken, jsonObject, parseVersionParam, storeFrom } from "./api";
 import {
   BLANK_DOC_STATE_KEY,
   ensureScratchpad,
@@ -840,7 +840,7 @@ annotationsApi.patch("/artifacts/:id/annotations/:annId", async (c) => {
 
   let body: Record<string, unknown>;
   try {
-    body = await c.req.json<Record<string, unknown>>();
+    body = await jsonObject(c);
   } catch {
     return c.json({ error: "request body must be JSON" }, 400, NO_STORE);
   }

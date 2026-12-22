@@ -136,6 +136,19 @@ function bearerToken(c: Context<AppContext>): string | null {
 
 export { bearerToken };
 
+// The request body as a JSON object. Throws for invalid JSON and for JSON
+// that is not an object (null, a number, a string, an array), so callers
+// answer 400 instead of failing on a property read.
+export async function jsonObject(
+  c: Context<AppContext>,
+): Promise<Record<string, unknown>> {
+  const body: unknown = await c.req.json();
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    throw new Error("request body must be a JSON object");
+  }
+  return body as Record<string, unknown>;
+}
+
 type AuthResult =
   | { ok: true; record: ArtifactRecord }
   | { ok: false; response: Response };
@@ -312,7 +325,7 @@ api.post("/artifacts", async (c) => {
 
   let body: Record<string, unknown>;
   try {
-    body = await c.req.json<Record<string, unknown>>();
+    body = await jsonObject(c);
   } catch {
     return c.json({ error: "request body must be JSON" }, 400);
   }
@@ -456,7 +469,7 @@ api.put("/artifacts/:id", async (c) => {
 
   let body: Record<string, unknown>;
   try {
-    body = await c.req.json<Record<string, unknown>>();
+    body = await jsonObject(c);
   } catch {
     return c.json({ error: "request body must be JSON" }, 400);
   }
@@ -662,9 +675,20 @@ api.post("/artifacts/:id/comments", async (c) => {
     return c.json({ error: "request body too large" }, 413);
   }
 
+  // Posting is open to every viewer, so limit it per client address like
+  // visitor annotations and state writes. The page's own tokens are not
+  // limited.
+  const limiter = c.env.STATE_LIMITER;
+  if (limiter && !(await authorizeWrite(c, store, record.id)).ok) {
+    const ip = c.req.header("cf-connecting-ip") ?? "unknown";
+    if (!(await limiter.limit({ key: ip })).success) {
+      return c.json({ error: "too many writes; wait a minute" }, 429);
+    }
+  }
+
   let body: Record<string, unknown>;
   try {
-    body = await c.req.json<Record<string, unknown>>();
+    body = await jsonObject(c);
   } catch {
     return c.json({ error: "request body must be JSON" }, 400);
   }
@@ -783,7 +807,7 @@ api.patch("/artifacts/:id/comments/:commentId", async (c) => {
 
   let body: Record<string, unknown>;
   try {
-    body = await c.req.json<Record<string, unknown>>();
+    body = await jsonObject(c);
   } catch {
     return c.json({ error: "request body must be JSON" }, 400);
   }
@@ -830,7 +854,7 @@ api.patch("/artifacts/:id", async (c) => {
 
   let body: Record<string, unknown>;
   try {
-    body = await c.req.json<Record<string, unknown>>();
+    body = await jsonObject(c);
   } catch {
     return c.json({ error: "request body must be JSON" }, 400);
   }

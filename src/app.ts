@@ -1,20 +1,23 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { annotationsApi } from "./annotations-api";
 import {
   type AppContext,
   api,
   artifactUrl,
+  bodyCapFor,
   handoffEnabled,
   liveWsUrl,
   ogImageUrl,
   parseVersionParam,
+  resolveMaxContentBytes,
   storeFrom,
 } from "./api";
 import type { Authorizer } from "./authorizer";
 import { defaultAuthorizer, GROUP_PATTERN } from "./authorizer";
 import type { VersionMeta } from "./domain";
 import { fontFaceCss, materializeFont, parseSlug } from "./fonts";
-import { handoffApi } from "./handoff-api";
+import { handoffApi, MAX_HANDOFF_REQUEST_BYTES } from "./handoff-api";
 import {
   brandFor,
   brandHomepage,
@@ -124,6 +127,21 @@ export function createApp(
     c.set("authorizer", authorizer);
     await next();
   });
+
+  // Hard cap on every API request body. The routes' own Content-Length checks
+  // see nothing when a body is streamed without that header (chunked), and
+  // would then buffer it whole; this counts the bytes as they arrive.
+  app.use("/api/*", (c, next) =>
+    bodyLimit({
+      // Only the handoff upload itself gets the larger cap.
+      maxSize:
+        c.req.method === "POST" &&
+        /^\/api\/artifacts\/[^/]+\/handoffs$/.test(c.req.path)
+          ? MAX_HANDOFF_REQUEST_BYTES
+          : bodyCapFor(resolveMaxContentBytes(c.env)),
+      onError: (c) => c.json({ error: "request body too large" }, 413),
+    })(c, next),
+  );
 
   // Access keys (src/keys.ts): 429 for too many wrong keys, then the
   // /api/key + owner-only /api/keys routes.

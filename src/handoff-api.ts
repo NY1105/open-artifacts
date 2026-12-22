@@ -30,6 +30,9 @@ function handoffEnabled(c: Context<AppContext>): boolean {
 // runaway client cannot bypass the media cap with a giant events blob.
 const MAX_HANDOFF_MEDIA_BYTES = 64 * 1024 * 1024;
 const MAX_HANDOFF_EVENTS_BYTES = 8 * 1024 * 1024;
+// Whole multipart request: media + events + meta and the part headers.
+export const MAX_HANDOFF_REQUEST_BYTES =
+  MAX_HANDOFF_MEDIA_BYTES + MAX_HANDOFF_EVENTS_BYTES + 64 * 1024;
 const MAX_HANDOFF_AUTHOR_LENGTH = 200;
 const MAX_HANDOFF_DURATION_MS = 24 * 60 * 60 * 1000;
 
@@ -103,7 +106,7 @@ handoffApi.post("/artifacts/:id/handoffs", async (c) => {
   if (!auth.ok) return auth.response;
 
   const declaredLength = Number(c.req.header("content-length") ?? "0");
-  if (declaredLength > MAX_HANDOFF_MEDIA_BYTES + 64 * 1024) {
+  if (declaredLength > MAX_HANDOFF_REQUEST_BYTES) {
     return c.json({ error: "request body too large" }, 413);
   }
 

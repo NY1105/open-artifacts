@@ -7,7 +7,7 @@
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { AppContext } from "./api";
-import { artifactUrl, storeFrom } from "./api";
+import { artifactUrl, jsonObject, storeFrom } from "./api";
 import { keyGrant } from "./keys";
 import {
   BLANK_DOC_STATE_KEY,
@@ -651,7 +651,7 @@ sketchpadApi.post("/blank", async (c) => {
   const contentType = c.req.header("content-type") ?? "";
   if (contentType.includes("application/json")) {
     try {
-      const body = await c.req.json<Record<string, unknown>>();
+      const body = await jsonObject(c);
       if (typeof body?.title === "string") {
         rawTitle = body.title.replace(/\s+/g, " ").trim().slice(0, 140);
       }
