@@ -1045,29 +1045,56 @@ export class D1R2Store implements ArtifactStore {
     const vFavicon = input.favicon ?? record.favicon;
     const vFormat = input.format ?? record.format;
 
-    await this.bucket.put(
-      contentKey(record.id, version),
-      contentObjectBody(input.content, input.encrypted),
-      { customMetadata: { encrypted: encrypted ? "1" : "0" } },
-    );
-    await this.db
-      .prepare(
-        `INSERT INTO versions (artifact_id, version, label, title, description, favicon, format, encrypted, size, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        record.id,
-        version,
-        input.label,
-        vTitle,
-        vDescription,
-        vFavicon,
-        vFormat,
-        input.encrypted ? 1 : 0,
-        contentByteLength(input.content),
-        now,
-      )
-      .run();
+    try {
+      await this.bucket.put(
+        contentKey(record.id, version),
+        contentObjectBody(input.content, input.encrypted),
+        { customMetadata: { encrypted: encrypted ? "1" : "0" } },
+      );
+      await this.db
+        .prepare(
+          `INSERT INTO versions (artifact_id, version, label, title, description, favicon, format, encrypted, size, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          record.id,
+          version,
+          input.label,
+          vTitle,
+          vDescription,
+          vFavicon,
+          vFormat,
+          input.encrypted ? 1 : 0,
+          contentByteLength(input.content),
+          now,
+        )
+        .run();
+    } catch (error) {
+      // The claim above already points the artifact at this version. Without
+      // its content and versions row the page's link would answer 404 until
+      // the next publish, so give the claim back. The WHERE keeps a newer
+      // publish that landed meanwhile.
+      await this.db
+        .prepare(
+          `UPDATE artifacts
+           SET title = ?, description = ?, favicon = ?, format = ?, encrypted = ?, owner_password = ?, current_version = ?, updated_at = ?
+           WHERE id = ? AND current_version = ?`,
+        )
+        .bind(
+          record.title,
+          record.description,
+          record.favicon,
+          record.format,
+          record.encrypted ? 1 : 0,
+          record.ownerPassword ? JSON.stringify(record.ownerPassword) : null,
+          record.currentVersion,
+          record.updatedAt,
+          record.id,
+          version,
+        )
+        .run();
+      throw error;
+    }
 
     return version;
   }

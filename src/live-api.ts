@@ -7,6 +7,7 @@ import {
   bodyCapFor,
   GATE_AND_PASSWORD_ERROR,
   gatedWithPassword,
+  jsonObject,
   parseVersionParam,
   resolveMaxContentBytes,
   storeFrom,
@@ -193,7 +194,7 @@ liveApi.put("/artifacts/:id/live", async (c) => {
 
   let body: Record<string, unknown>;
   try {
-    body = await c.req.json<Record<string, unknown>>();
+    body = await jsonObject(c);
   } catch {
     return c.json({ error: "request body must be JSON" }, 400);
   }
@@ -271,6 +272,7 @@ liveApi.post("/artifacts/:id/live/edit-stash", async (c) => {
   let body: Record<string, unknown>;
   try {
     body = JSON.parse(raw);
+    if (body === null || typeof body !== "object") throw new Error();
   } catch {
     return c.json({ error: "request body must be JSON" }, 400);
   }
@@ -328,7 +330,7 @@ liveApi.post("/artifacts/:id/live/edit-commit", async (c) => {
   if (!auth.ok) return auth.response;
   let body: Record<string, unknown>;
   try {
-    body = await c.req.json();
+    body = await jsonObject(c);
   } catch {
     return c.json({ error: "request body must be JSON" }, 400);
   }
@@ -365,7 +367,7 @@ liveApi.post("/artifacts/:id/live/reply", async (c) => {
   if (!(await authorizeLive(c, id))) return c.text("not found", 404);
   let body: Record<string, unknown>;
   try {
-    body = await c.req.json();
+    body = await jsonObject(c);
   } catch {
     return c.json({ error: "request body must be JSON" }, 400);
   }

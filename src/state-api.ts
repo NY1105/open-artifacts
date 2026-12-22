@@ -12,7 +12,7 @@
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { AppContext } from "./api";
-import { bearerToken, storeFrom } from "./api";
+import { bearerToken, jsonObject, storeFrom } from "./api";
 import { canViewWithKey, keyGrant } from "./keys";
 import { ensureScratchpad, SCRATCHPAD_ID } from "./sketchpad";
 import type { ArtifactRecord, StateMode } from "./store";
@@ -158,7 +158,7 @@ stateApi.put("/artifacts/:id/state/:key", async (c) => {
   if (denied) return denied;
   let body: Record<string, unknown>;
   try {
-    body = await c.req.json<Record<string, unknown>>();
+    body = await jsonObject(c);
   } catch {
     return c.json({ error: "request body must be JSON" }, 400, NO_STORE);
   }

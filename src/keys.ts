@@ -23,7 +23,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { AppContext } from "./api";
-import { artifactUrl, parseVersionParam, storeFrom } from "./api";
+import { artifactUrl, jsonObject, parseVersionParam, storeFrom } from "./api";
 import type { Authorizer } from "./authorizer";
 import { GROUP_PATTERN, validateVisibility } from "./authorizer";
 import { unsealContentKey } from "./key-wrap";
@@ -170,10 +170,9 @@ export function keyAuthorizer(base: Authorizer): Authorizer {
     async authorizeCreate(c) {
       const grant = await base.authorizeCreate(c);
       if (grant === null) return null;
-      const body = (await c.req.json().catch(() => ({}))) as Record<
-        string,
-        unknown
-      >;
+      const body = await jsonObject(c).catch(
+        () => ({}) as Record<string, unknown>,
+      );
       const visibility =
         body.visibility === undefined || body.visibility === null
           ? grant.visibility
@@ -392,7 +391,7 @@ keysApi.post("/keys", async (c) => {
   if (denied) return denied;
   let body: Record<string, unknown>;
   try {
-    body = await c.req.json<Record<string, unknown>>();
+    body = await jsonObject(c);
   } catch {
     return c.json({ error: "request body must be JSON" }, 400);
   }
