@@ -58,6 +58,12 @@ describe("streamed body without Content-Length", () => {
     ["POST", "/api/artifacts"],
     ["POST", "/api/artifacts/ID/comments"],
     ["PUT", "/api/artifacts/ID/state/k"],
+    // Only POST /api/artifacts/:id/handoffs gets the larger upload cap; a
+    // path that merely ends in "/handoffs" does not.
+    ["PUT", "/api/artifacts/ID/state/handoffs"],
+    ["PATCH", "/api/artifacts/ID/comments/handoffs"],
+    ["PATCH", "/api/artifacts/ID/annotations/handoffs"],
+    ["PUT", "/api/artifacts/ID/handoffs"],
   ];
   for (const [method, path] of routes) {
     it(`${method} ${path} is cut at the cap`, async () => {

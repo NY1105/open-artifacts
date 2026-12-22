@@ -133,9 +133,12 @@ export function createApp(
   // would then buffer it whole; this counts the bytes as they arrive.
   app.use("/api/*", (c, next) =>
     bodyLimit({
-      maxSize: c.req.path.endsWith("/handoffs")
-        ? MAX_HANDOFF_REQUEST_BYTES
-        : bodyCapFor(resolveMaxContentBytes(c.env)),
+      // Only the handoff upload itself gets the larger cap.
+      maxSize:
+        c.req.method === "POST" &&
+        /^\/api\/artifacts\/[^/]+\/handoffs$/.test(c.req.path)
+          ? MAX_HANDOFF_REQUEST_BYTES
+          : bodyCapFor(resolveMaxContentBytes(c.env)),
       onError: (c) => c.json({ error: "request body too large" }, 413),
     })(c, next),
   );
