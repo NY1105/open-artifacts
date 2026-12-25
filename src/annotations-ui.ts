@@ -169,7 +169,6 @@ html.oa-ann-pen-mode #oa-ann-pill button,html.oa-ann-pen-mode .oa-ann-popover bu
 .oa-ann-err{margin-top:6px;font-size:11px;color:var(--oa-danger)}
 #oa-ann-pill{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:2147483645;display:flex;align-items:center;gap:5px;padding:5px 8px;max-width:calc(100vw - 24px);box-sizing:border-box;border-radius:999px;background:color-mix(in oklab,var(--oa-bg) 92%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border:1px solid var(--oa-border);box-shadow:0 8px 24px rgba(0,0,0,.16);font-family:var(--oa-font);font-size:12px;color:var(--oa-fg);pointer-events:auto;--oa-ink:#ef4444;--oa-ink-on:#ffffff}
 #oa-ann-pill[hidden]{display:none}
-@media (pointer:coarse),(max-width:640px){#oa-ann-pill[data-empty="true"]{display:flex}}
 .oa-ann-row,.oa-ann-group{display:contents}
 #oa-ann-draw{order:1}
 #oa-ann-eraser{order:2}
@@ -808,7 +807,7 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
     updatePinActiveStates();
   }
 
-  // Floating pill (only shown when annotations exist, drawing/eraser is active, redo exists, or coarse pointer)
+  // Floating pill (only shown when annotations exist, drawing/eraser is active, redo exists, or on a sketchpad)
   var pill=document.createElement("div");
   pill.id="oa-ann-pill";
   pill.setAttribute("role","toolbar");
@@ -1762,6 +1761,8 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
       state.canClearAll=!!m.canClearAll;
       renderAll();
     }else if(m.type==="oa:ann:shortcut"){
+      // Header "Draw" is a tap on host chrome: it wins over a focused field.
+      if(m.action==="draw"){setPenMode(true);return}
       if(isEditableTarget(document.activeElement))return;
       if(m.action==="undo")doUndo();
       else if(m.action==="redo")doRedo();
@@ -1858,6 +1859,8 @@ export function annotationsRelayScript(artifactId: string): string {
     return out;
   }
   var annHistory={canUndo:false,canRedo:false};
+  var drawBtn=document.getElementById("oa-header-draw");
+  if(drawBtn)drawBtn.addEventListener("click",function(){post({type:"oa:ann:shortcut",action:"draw"})});
   function hostEditable(el){
     if(!el)return false;
     if(el.isContentEditable)return true;

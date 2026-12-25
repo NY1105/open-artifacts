@@ -263,6 +263,8 @@ img,video,canvas{max-width:100%}
 .oa-nav-sketchpad[aria-current="page"]{border-color:color-mix(in oklab,var(--oa-accent),transparent 45%);background:color-mix(in oklab,var(--oa-accent),transparent 90%);color:var(--oa-accent)}
 .oa-nav-sketchpad[aria-current="page"] svg{color:var(--oa-accent)}
 .oa-nav-sketchpad:focus-visible{outline:none;box-shadow:var(--oa-focus-ring)}
+#oa-header-draw{display:none;cursor:pointer;font-family:inherit}
+@media (pointer:coarse),(max-width:640px){#oa-header-draw{display:inline-flex;min-height:44px}}
 @media (hover:hover) and (pointer:fine){.oa-nav-sketchpad:hover{background:color-mix(in oklab,var(--oa-fg),transparent 93%);border-color:color-mix(in oklab,var(--oa-fg),transparent 75%)}.oa-nav-sketchpad:hover svg{color:var(--oa-fg)}}
 @media (pointer:coarse){.oa-nav-sketchpad{min-height:44px}}
 .oa-header-overflow{display:flex;align-items:center;min-width:0}
@@ -481,7 +483,12 @@ function headerHtml(
       ? `<button class="oa-handoff-toggle" type="button" data-oa-header-secondary aria-label="Open handoff recording" aria-expanded="false" aria-controls="oa-handoff-root" aria-keyshortcuts="h" title="Handoff recording (H)"><span aria-hidden="true">${HANDOFF_SVG}</span><span class="oa-header-action-label">Handoff</span></button>`
       : "";
   // Keep the service controls together, then place branding at the panel's far right edge.
-  const secondaryControls = `${sketchpad}${picker}${share}${live}${handoff}`;
+  // Touch has no right-drag, and the draw pill stays hidden until a page has
+  // drawings, so phones start drawing from here.
+  const draw = activeArtifactId
+    ? `<button id="oa-header-draw" class="oa-nav-sketchpad" type="button">${SKETCHPAD_SVG}<span>Draw</span></button>`
+    : "";
+  const secondaryControls = `${draw}${sketchpad}${picker}${share}${live}${handoff}`;
   const hasPanelControls = `${secondaryControls}${theme}${chip}`;
   const moreHidden = hasPanelControls ? "" : " hidden";
   const header = `<header class="oa-header">

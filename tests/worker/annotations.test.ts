@@ -1,5 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { FRAME_ANNOTATIONS_CSS } from "../../src/annotations-ui";
 import { createApp } from "../../src/app";
 import { defaultAuthorizer } from "../../src/authorizer";
 import { keyAuthorizer, ownerHeaderKey } from "../../src/keys";
@@ -55,6 +56,22 @@ describe("Annotations CRUD API (/api/artifacts/:id/annotations)", () => {
     expect(body.comments).toEqual([]);
     expect(body.strokes).toEqual([]);
     expect(body.drawingSvg).toBe("");
+  });
+
+  // workerd has no CSS engine; computed display is checked in
+  // tests/e2e/draw-bar-phone-e2e.mjs.
+  it("never forces the hidden draw pill visible, and offers Draw in the header", async () => {
+    const created = await createArtifact();
+    const page = await (
+      await exports.default.fetch(`${BASE}/a/${created.id}`)
+    ).text();
+    expect(page).toContain('id="oa-header-draw"');
+    expect(FRAME_ANNOTATIONS_CSS).toContain(
+      "#oa-ann-pill[hidden]{display:none}",
+    );
+    expect(FRAME_ANNOTATIONS_CSS).not.toMatch(
+      /#oa-ann-pill\[data-empty="true"\]\{display:/,
+    );
   });
 
   it("404s for an unknown artifact on GET, POST, PATCH, DELETE", async () => {

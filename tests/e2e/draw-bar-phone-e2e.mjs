@@ -347,49 +347,64 @@ async function main() {
     await evalFrame(fh, `document.documentElement.dataset.theme="light"`);
     await sleep(200);
 
-    // Idle phone pill check (before activating draw mode)
+    // A page with no drawings: the pill is [hidden] + data-empty="true", does not
+    // render and takes no touches.
     const idleState = await evalFrame(
       fh,
       `(() => {
         const pill = document.getElementById("oa-ann-pill");
-        const r = pill.getBoundingClientRect();
+        const at = document.elementFromPoint(innerWidth / 2, innerHeight - 30);
         return {
-          active: pill.getAttribute("data-active"),
-          visible: getComputedStyle(pill).display !== "none",
-          left: Math.round(r.left),
-          right: Math.round(r.right),
-          cw: document.documentElement.clientWidth,
+          hidden: pill.hidden,
+          empty: pill.getAttribute("data-empty"),
+          display: getComputedStyle(pill).display,
+          hit: pill.contains(at),
           sw: document.documentElement.scrollWidth,
-          doneDisplay: getComputedStyle(document.getElementById("oa-ann-done")).display,
-          subDisplay: getComputedStyle(pill.querySelector(".oa-ann-row-sub")).display,
-          touchAction: getComputedStyle(document.documentElement).touchAction,
+          cw: document.documentElement.clientWidth,
         };
       })()`,
     );
-    assert.equal(
-      idleState.visible,
-      true,
-      "Phone coarse pointer should show idle pill",
-    );
-    assert.equal(idleState.active, "false", "Idle pill should start inactive");
-    assert.equal(
-      idleState.doneDisplay,
-      "none",
-      "Done button hidden while idle",
-    );
-    assert.equal(idleState.subDisplay, "none", "Sub-row collapsed while idle");
-    assert.equal(
-      idleState.sw,
-      idleState.cw,
-      "Idle phone frame has 0px horizontal overflow",
-    );
-    assert.ok(
-      idleState.left >= 0 && idleState.right <= idleState.cw,
-      "Idle pill within bounds",
-    );
+    assert.equal(idleState.hidden, true, "Empty page hides the pill");
+    assert.equal(idleState.empty, "true");
+    assert.equal(idleState.display, "none", "[hidden] pill must not render");
+    assert.equal(idleState.hit, false, "Hidden pill takes no touches");
+    assert.equal(idleState.sw, idleState.cw, "0px horizontal overflow");
+    console.log(`idle pill computed display: ${idleState.display}`);
     await saveShot("phone-402x874-idle-light");
 
-    // Tap Draw, pick Blue (#3b82f6) and Bold (6px), then draw with single-finger touch!
+    // Start drawing on purpose from the header's More menu.
+    const menu = await evalHost(`(() => {
+      document.getElementById("oa-header-more").click();
+      const b = document.getElementById("oa-header-draw");
+      const r = b.getBoundingClientRect();
+      return { display: getComputedStyle(b).display, height: Math.round(r.height) };
+    })()`);
+    assert.notEqual(menu.display, "none", "Phone More menu offers Draw");
+    assert.ok(menu.height >= 44, `Draw row is a thumb target (${menu.height})`);
+    await saveShot("phone-402x874-menu-light");
+    await evalHost(`document.getElementById("oa-header-draw").click()`);
+    await sleep(200);
+    assert.equal(
+      await evalFrame(
+        fh,
+        `getComputedStyle(document.getElementById("oa-ann-pill")).display !== "none" && document.documentElement.classList.contains("oa-ann-pen-mode")`,
+      ),
+      true,
+      "Header Draw opens draw mode",
+    );
+
+    // Done on a still-empty page puts the pill away again.
+    await evalFrame(fh, `document.getElementById("oa-ann-done").click()`);
+    await sleep(150);
+    assert.equal(
+      await evalFrame(
+        fh,
+        `getComputedStyle(document.getElementById("oa-ann-pill")).display`,
+      ),
+      "none",
+    );
+
+    // Re-enter Draw, pick Blue (#3b82f6) and Bold (6px), then draw with single-finger touch!
     await evalFrame(fh, `document.getElementById("oa-ann-draw").click()`);
     await evalFrame(
       fh,
