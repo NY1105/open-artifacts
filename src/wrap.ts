@@ -2470,7 +2470,7 @@ export const FRAME_TTS_SCRIPT = `
         if(typeof text!=="string"||!text.trim()){reject(new TypeError("oa.tts.fetchAudio needs text"));return}
         if(signal&&signal.aborted){reject(aborted());return}
         var reqId=++seq;
-        var timer=setTimeout(function(){if(pending[reqId]){done();reject(new Error("oa.tts: no answer from the viewer"))}},60000);
+        var timer=setTimeout(function(){if(pending[reqId]){done();send({type:"oa:tts:abort",reqId:reqId});reject(new Error("oa.tts: no answer from the viewer"))}},60000);
         function done(){delete pending[reqId];clearTimeout(timer);if(signal)signal.removeEventListener("abort",onAbort)}
         function onAbort(){if(!pending[reqId])return;done();send({type:"oa:tts:abort",reqId:reqId});reject(aborted())}
         pending[reqId]={resolve:resolve,reject:reject,done:done};

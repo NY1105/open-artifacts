@@ -25,9 +25,9 @@ async function speak(text) {
   is instant.
 - An aborted call rejects with an error named `AbortError`.
 - Other failures reject with an `Error` that has `.status`: `400` bad text,
-  `403` password page or no access, `429` too many new texts in a minute
-  (30 per page and client), `503` this deploy has no TTS, `502` the voice
-  service failed, `0` network error.
+  `403` password page, `404` no access, `429` too many new texts in a minute
+  (30 per client, 60 for the whole site), `503` this deploy has no TTS, `502`
+  the voice service failed or timed out, `0` network error.
 - **Not on password pages**: the server only holds their ciphertext, so it
   cannot tell who unlocked the page.
 

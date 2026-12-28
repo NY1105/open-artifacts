@@ -61,11 +61,18 @@
       "simple": { "limit": 60, "period": 60 }
     },
     // Read-aloud audio (src/tts-api.ts): 30 uncached texts per 60 s per
-    // client IP and page, then 429. Cached replays are not limited.
+    // client IP, then 429. Cached replays are not limited.
     {
       "name": "TTS_LIMITER",
       "namespace_id": "1566",
       "simple": { "limit": 30, "period": 60 }
+    },
+    // The spend cap: 60 uncached texts per 60 s for the whole deploy (per
+    // Cloudflare location), whatever the client IP, then 429.
+    {
+      "name": "TTS_GLOBAL_LIMITER",
+      "namespace_id": "1567",
+      "simple": { "limit": 60, "period": 60 }
     }
   ],
   "observability": { "enabled": true }

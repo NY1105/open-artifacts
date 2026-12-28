@@ -56,12 +56,18 @@ async function publish(extra: Record<string, unknown> = {}) {
 const speak = (
   id: string,
   body: unknown,
-  init: RequestInit & { key?: string } = {},
+  init: { key?: string; headers?: Record<string, string> } = {},
   bindings: Bindings = testEnv,
 ) =>
   call(
     `/api/artifacts/${id}/tts`,
-    { method: "POST", body: JSON.stringify(body), ...init },
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+      ...init,
+      // What the viewer's host page sends.
+      headers: { "sec-fetch-site": "same-origin", ...init.headers },
+    },
     bindings,
   );
 
@@ -84,6 +90,7 @@ beforeAll(async () => {
     OWNER_KEY_SHA256: await sha256Hex(OWNER),
     ELEVENLABS_API_KEY: SECRET,
     TTS_LIMITER: { limit: async () => ({ success: true }) },
+    TTS_GLOBAL_LIMITER: { limit: async () => ({ success: true }) },
   } as Bindings;
   const res = await call("/api/keys", {
     method: "POST",
@@ -102,10 +109,14 @@ afterEach(() => {
 });
 
 describe("POST /api/artifacts/:id/tts", () => {
-  it("answers 503 unless both the key and the limiter are configured", async () => {
+  it("answers 503 unless the key and both limiters are configured", async () => {
     const upstream = mockElevenLabs();
     const page = await publish();
-    for (const missing of ["ELEVENLABS_API_KEY", "TTS_LIMITER"] as const) {
+    for (const missing of [
+      "ELEVENLABS_API_KEY",
+      "TTS_LIMITER",
+      "TTS_GLOBAL_LIMITER",
+    ] as const) {
       const res = await speak(page.id, { text: "hi" }, {}, {
         ...testEnv,
         [missing]: undefined,
@@ -138,11 +149,14 @@ describe("POST /api/artifacts/:id/tts", () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
-  it("keeps a gated page's gate: 403 without a key, audio with one", async () => {
+  it("keeps a gated page's gate: the same 404 as an unknown page without a key, audio with one", async () => {
     const upstream = mockElevenLabs();
     const page = await publish({ visibility: "org", orgId: "team" });
     const text = fresh("gated");
-    expect((await speak(page.id, { text })).status).toBe(403);
+    const hidden = await speak(page.id, { text });
+    const unknown = await speak("nope12345678", { text });
+    expect(hidden.status).toBe(404);
+    expect(await hidden.text()).toBe(await unknown.text());
     expect((await speak(page.id, { text }, { key: rand("wrong") })).status)
       // A wrong key is a 401/403 from the key layer, never audio.
       .toBeGreaterThanOrEqual(401);
@@ -152,25 +166,39 @@ describe("POST /api/artifacts/:id/tts", () => {
     expect(upstream).toHaveBeenCalledTimes(1);
   });
 
-  it("refuses cross-site requests and allows same-origin ones", async () => {
+  it("answers only same-origin browser requests: cross-site and headerless (curl) get 403", async () => {
     const upstream = mockElevenLabs();
     const page = await publish();
     const text = fresh("origin");
-    const crossSite: Record<string, string>[] = [
+    const post = (headers: Record<string, string>) =>
+      call(`/api/artifacts/${page.id}/tts`, {
+        method: "POST",
+        body: JSON.stringify({ text }),
+        headers,
+      });
+    const refused: Record<string, string>[] = [
+      {}, // raw curl: neither header
       { "sec-fetch-site": "cross-site" },
       { "sec-fetch-site": "same-site" },
+      { "sec-fetch-site": "none" },
       { origin: "https://evil.example" },
+      { origin: "null" },
+      { "sec-fetch-site": "same-origin", origin: "https://evil.example" },
+      { "sec-fetch-site": "cross-site", origin: BASE },
     ];
-    for (const headers of crossSite) {
-      expect((await speak(page.id, { text }, { headers })).status).toBe(403);
+    for (const headers of refused) {
+      const res = await post(headers);
+      expect([headers, res.status]).toEqual([headers, 403]);
     }
     expect(upstream).not.toHaveBeenCalled();
-    const ok = await speak(
-      page.id,
-      { text },
-      { headers: { "sec-fetch-site": "same-origin", origin: BASE } },
-    );
-    expect(ok.status).toBe(200);
+    const allowed: Record<string, string>[] = [
+      { "sec-fetch-site": "same-origin" },
+      { origin: BASE },
+      { "sec-fetch-site": "same-origin", origin: BASE },
+    ];
+    for (const headers of allowed) {
+      expect((await post(headers)).status).toBe(200);
+    }
   });
 
   it("refuses bad input with 400, 413 and 415", async () => {
@@ -182,6 +210,7 @@ describe("POST /api/artifacts/:id/tts", () => {
     const bad = await call(`/api/artifacts/${page.id}/tts`, {
       method: "POST",
       body: "{not json",
+      headers: { "sec-fetch-site": "same-origin" },
     });
     expect(bad.status).toBe(400);
     const long = await speak(page.id, { text: "a".repeat(8001) });
@@ -236,9 +265,9 @@ describe("POST /api/artifacts/:id/tts", () => {
     expect(TTS_VOICE).toBe("QtY3JBOUKEB5xzrRfOKc");
 
     // Stored in R2 under the versioned model/voice/sha256 key.
-    const key = await ttsCacheKey(text);
+    const key = await ttsCacheKey(text, { id: page.id, visibility: "public" });
     expect(key).toBe(
-      `tts/v1/eleven_v4_turbo/QtY3JBOUKEB5xzrRfOKc/${await sha256Hex(text)}.mp3`,
+      `tts/v1/eleven_v4_turbo/QtY3JBOUKEB5xzrRfOKc/pub/${await sha256Hex(text)}.mp3`,
     );
     const stored = await testEnv.CONTENT.get(key);
     expect(
@@ -246,7 +275,7 @@ describe("POST /api/artifacts/:id/tts", () => {
     ).toEqual(MP3);
 
     upstream.mockClear();
-    // Another page, same text: the cache is shared.
+    // Another public page, same text: public pages share the cache.
     const other = await publish();
     for (const id of [page.id, other.id]) {
       const hit = await speak(id, { text });
@@ -275,36 +304,65 @@ describe("POST /api/artifacts/:id/tts", () => {
     }
   });
 
-  it("rate-limits uncached requests per page and client; cached audio still plays", async () => {
+  it("rate-limits uncached requests per client IP across pages; cached audio still plays", async () => {
     const upstream = mockElevenLabs();
-    const page = await publish();
+    const pageA = await publish();
+    const pageB = await publish();
     const cachedText = fresh("cached");
-    expect((await speak(page.id, { text: cachedText })).status).toBe(200);
+    expect((await speak(pageA.id, { text: cachedText })).status).toBe(200);
     upstream.mockClear();
 
-    const keys: string[] = [];
+    // One uncached text per key, like the real binding with limit 1.
+    const seen: string[] = [];
+    const globalKeys: string[] = [];
     const limited = {
       ...testEnv,
       TTS_LIMITER: {
         limit: async ({ key }: { key: string }) => {
-          keys.push(key);
-          return { success: false };
+          seen.push(key);
+          return { success: seen.filter((k) => k === key).length <= 1 };
+        },
+      },
+      TTS_GLOBAL_LIMITER: {
+        limit: async ({ key }: { key: string }) => {
+          globalKeys.push(key);
+          return { success: true };
         },
       },
     } as Bindings;
-    const headers = { "cf-connecting-ip": "203.0.113.9" };
-    const refused = await speak(
-      page.id,
-      { text: fresh("new") },
-      { headers },
+    const from = (ip: string) => ({ headers: { "cf-connecting-ip": ip } });
+    const first = await speak(
+      pageA.id,
+      { text: fresh("a") },
+      from("203.0.113.9"),
       limited,
     );
-    expect(refused.status).toBe(429);
-    expect(keys).toEqual([`${page.id}:203.0.113.9`]);
+    expect(first.status).toBe(200);
+    // Same IP, another page: the same budget, so no page-hopping.
+    const hop = await speak(
+      pageB.id,
+      { text: fresh("b") },
+      from("203.0.113.9"),
+      limited,
+    );
+    expect(hop.status).toBe(429);
+    expect(seen).toEqual(["203.0.113.9", "203.0.113.9"]);
+    // A refused client does not use up the global budget.
+    expect(globalKeys).toEqual(["global"]);
+    expect(upstream).toHaveBeenCalledTimes(1);
+    const other = await speak(
+      pageB.id,
+      { text: fresh("c") },
+      from("203.0.113.10"),
+      limited,
+    );
+    expect(other.status).toBe(200);
+
+    upstream.mockClear();
     const replay = await speak(
-      page.id,
+      pageB.id,
       { text: cachedText },
-      { headers },
+      from("203.0.113.9"),
       limited,
     );
     expect(replay.status).toBe(200);
@@ -312,22 +370,160 @@ describe("POST /api/artifacts/:id/tts", () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
-  it("the simulated wrangler.jsonc binding allows 30 uncached requests a minute, then 429", async () => {
+  it("the global cap stops uncached requests from any IP; cached audio still plays", async () => {
+    const upstream = mockElevenLabs();
+    const page = await publish();
+    const cachedText = fresh("cached-global");
+    expect((await speak(page.id, { text: cachedText })).status).toBe(200);
+    upstream.mockClear();
+
+    const globalKeys: string[] = [];
+    const capped = {
+      ...testEnv,
+      TTS_GLOBAL_LIMITER: {
+        limit: async ({ key }: { key: string }) => {
+          globalKeys.push(key);
+          return { success: false };
+        },
+      },
+    } as Bindings;
+    // Every request from a new IP, as a rotating IPv6 range would send.
+    for (let i = 0; i < 3; i++) {
+      const res = await speak(
+        page.id,
+        { text: fresh(`drain ${i}`) },
+        { headers: { "cf-connecting-ip": `2001:db8::${i}` } },
+        capped,
+      );
+      expect(res.status).toBe(429);
+    }
+    expect(globalKeys).toEqual(["global", "global", "global"]);
+    expect(upstream).not.toHaveBeenCalled();
+    const replay = await speak(page.id, { text: cachedText }, {}, capped);
+    expect(replay.headers.get("x-tts-cache")).toBe("HIT");
+  });
+
+  it("the simulated wrangler.jsonc bindings: 30 uncached a minute per IP, 60 for everyone, then 429", async () => {
     mockElevenLabs();
     const page = await publish();
     const real = {
       ...testEnv,
       TTS_LIMITER: (env as Bindings).TTS_LIMITER,
+      TTS_GLOBAL_LIMITER: (env as Bindings).TTS_GLOBAL_LIMITER,
     } as Bindings;
     expect(real.TTS_LIMITER).toBeDefined();
-    const statuses: number[] = [];
-    for (let i = 0; i < 31; i++) {
-      statuses.push(
-        (await speak(page.id, { text: fresh(`burst ${i}`) }, {}, real)).status,
-      );
+    expect(real.TTS_GLOBAL_LIMITER).toBeDefined();
+    const burst = async (ip: string, n: number) => {
+      const statuses: number[] = [];
+      for (let i = 0; i < n; i++) {
+        const res = await speak(
+          page.id,
+          { text: fresh(`burst ${ip} ${i}`) },
+          { headers: { "cf-connecting-ip": ip } },
+          real,
+        );
+        statuses.push(res.status);
+      }
+      return statuses;
+    };
+    const one = await burst("198.51.100.1", 31);
+    expect(one.slice(0, 30)).toEqual(Array(30).fill(200));
+    expect(one[30]).toBe(429);
+    // 30 more from a second IP reach the global 60; a third IP is refused
+    // on its first request.
+    expect(await burst("198.51.100.2", 30)).toEqual(Array(30).fill(200));
+    expect(await burst("198.51.100.3", 1)).toEqual([429]);
+  });
+
+  it("a gated page's audio is cached apart: a public page cannot probe it", async () => {
+    const upstream = mockElevenLabs();
+    const gated = await publish({ visibility: "org", orgId: "team" });
+    const open = await publish();
+    const text = fresh("secret roadmap");
+    const spoken = await speak(gated.id, { text }, { key: VIEWER });
+    expect(spoken.headers.get("x-tts-cache")).toBe("MISS");
+    const sha = await sha256Hex(text);
+    const gatedKey = `tts/v1/eleven_v4_turbo/QtY3JBOUKEB5xzrRfOKc/gated/${gated.id}/${sha}.mp3`;
+    expect(await ttsCacheKey(text, { id: gated.id, visibility: "org" })).toBe(
+      gatedKey,
+    );
+    expect(await testEnv.CONTENT.get(gatedKey)).not.toBeNull();
+
+    // The same text on a public page is a MISS, not a HIT.
+    const probe = await speak(open.id, { text });
+    expect(probe.headers.get("x-tts-cache")).toBe("MISS");
+    expect(upstream).toHaveBeenCalledTimes(2);
+    // The gated page still replays from its own cache.
+    upstream.mockClear();
+    const replay = await speak(gated.id, { text }, { key: VIEWER });
+    expect(replay.headers.get("x-tts-cache")).toBe("HIT");
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("answers 502, never 500, when ElevenLabs times out or the network fails", async () => {
+    const page = await publish();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    const upstream = vi.spyOn(globalThis, "fetch");
+    for (const thrown of [
+      new DOMException(`timed out with key ${SECRET}`, "TimeoutError"),
+      new TypeError("network down"),
+    ]) {
+      upstream.mockRejectedValueOnce(thrown);
+      const text = fresh("timeout");
+      const res = await speak(page.id, { text });
+      expect(res.status).toBe(502);
+      expect(await res.json()).toEqual({ error: "tts_failed", status: 0 });
+      expect(
+        await testEnv.CONTENT.get(
+          await ttsCacheKey(text, { id: page.id, visibility: "public" }),
+        ),
+      ).toBeNull();
     }
-    expect(statuses.slice(0, 30)).toEqual(Array(30).fill(200));
-    expect(statuses[30]).toBe(429);
+    // The fetch carries a 30 s timeout signal.
+    expect(timeoutSpy).toHaveBeenCalledWith(30_000);
+    const init = upstream.mock.calls[0][1] as RequestInit;
+    expect(init.signal).toBe(timeoutSpy.mock.results[0].value);
+    // Only the error's name is logged, never its message.
+    expect(logged.mock.calls.flat().join(" ")).not.toContain(SECRET);
+    expect(logged).toHaveBeenCalledWith(
+      "tts: ElevenLabs fetch failed: TimeoutError",
+    );
+  });
+
+  it("stores the paid audio through waitUntil, so a client that leaves does not lose it", async () => {
+    mockElevenLabs();
+    const page = await publish();
+    const text = fresh("wait-until");
+    const pending: Promise<unknown>[] = [];
+    const ctx = {
+      waitUntil: (p: Promise<unknown>) => void pending.push(p),
+      passThroughOnException: () => {},
+      props: {},
+    } as unknown as ExecutionContext;
+    // The response is never read: the client is gone.
+    const res = await app.fetch(
+      new Request(`${BASE}/api/artifacts/${page.id}/tts`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "sec-fetch-site": "same-origin",
+        },
+        body: JSON.stringify({ text }),
+      }),
+      testEnv,
+      ctx,
+    );
+    expect(res.status).toBe(200);
+    await res.body?.cancel();
+    expect(pending).toHaveLength(1);
+    await Promise.all(pending);
+    const stored = await testEnv.CONTENT.get(
+      await ttsCacheKey(text, { id: page.id, visibility: "public" }),
+    );
+    expect(
+      new Uint8Array((await stored?.arrayBuffer()) ?? new ArrayBuffer(0)),
+    ).toEqual(MP3);
   });
 
   it("does not cache a failed or empty ElevenLabs answer", async () => {
@@ -344,7 +540,11 @@ describe("POST /api/artifacts/:id/tts", () => {
 
     upstream = mockElevenLabs(() => new Response(new Uint8Array(0)));
     expect((await speak(page.id, { text })).status).toBe(502);
-    expect(await testEnv.CONTENT.get(await ttsCacheKey(text))).toBeNull();
+    expect(
+      await testEnv.CONTENT.get(
+        await ttsCacheKey(text, { id: page.id, visibility: "public" }),
+      ),
+    ).toBeNull();
 
     upstream = mockElevenLabs();
     upstream.mockClear();
@@ -519,6 +719,30 @@ describe("oa.tts goes through the host page only", () => {
     await expect(
       tts.fetchAudio("x", { signal: done.signal }),
     ).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("the 60 s frame timeout rejects and tells the host to drop the request", async () => {
+    const sent: unknown[] = [];
+    const timers: Array<{ fn: () => void; ms: number }> = [];
+    const win: Record<string, unknown> = {
+      addEventListener: () => {},
+      parent: { postMessage: (m: unknown) => sent.push(m) },
+    };
+    new Function("window", "setTimeout", "clearTimeout", FRAME_TTS_SCRIPT)(
+      win,
+      (fn: () => void, ms: number) => timers.push({ fn, ms }),
+      () => {},
+    );
+    const call = (
+      win.oa as { tts: { fetchAudio(t: string): Promise<Blob> } }
+    ).tts.fetchAudio("slow card");
+    expect(timers.map((t) => t.ms)).toEqual([60000]);
+    timers[0].fn();
+    await expect(call).rejects.toThrow("no answer from the viewer");
+    expect(sent).toEqual([
+      { type: "oa:tts:fetch", reqId: 1, text: "slow card" },
+      { type: "oa:tts:abort", reqId: 1 },
+    ]);
   });
 
   it("the host ignores messages that are not from its own frame", async () => {
