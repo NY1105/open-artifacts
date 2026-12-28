@@ -259,6 +259,8 @@ requests (CDN scripts, remote images, fetch/XHR/WebSockets):
 - Do not use localStorage/sessionStorage (the sandbox blocks them); keep
   state in memory, or, when it must survive a reload or be shared, opt in with
   `artifact.state` and use `oa.db` — read [state.md](references/state.md).
+- To read text aloud, call `oa.tts.fetchAudio(text)` (a natural voice, no key
+  in the page) — read [tts.md](references/tts.md).
 - Put the concise title in `artifact.title`.
 - Support both themes. The builder injects `references/tokens.css`; author a
   theme fragment with an unlayered `:root` block (light) plus a

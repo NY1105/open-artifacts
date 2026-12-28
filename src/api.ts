@@ -50,6 +50,12 @@ export type Bindings = Env & {
   // Workers rate-limit binding for page-state writes from visitors
   // (src/state-api.ts). Unbound: no limit.
   STATE_LIMITER?: RateLimit;
+  // Read-aloud audio (src/tts-api.ts). All three must be set or the route
+  // answers 503: the ElevenLabs secret, and the rate-limit bindings for cache
+  // misses (per client IP, and one cap for the whole deploy).
+  ELEVENLABS_API_KEY?: string;
+  TTS_LIMITER?: RateLimit;
+  TTS_GLOBAL_LIMITER?: RateLimit;
   // "1" enables the opt-in web-font surface: the /fonts proxy plus a widened
   // font-src/style-src to the CDN allowlist. The sandbox stays opaque either
   // way — the opt-in never grants allow-same-origin (R1). Absent (or any other
