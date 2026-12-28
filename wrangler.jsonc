@@ -59,6 +59,13 @@
       "name": "STATE_LIMITER",
       "namespace_id": "1565",
       "simple": { "limit": 60, "period": 60 }
+    },
+    // Read-aloud audio (src/tts-api.ts): 30 uncached texts per 60 s per
+    // client IP and page, then 429. Cached replays are not limited.
+    {
+      "name": "TTS_LIMITER",
+      "namespace_id": "1566",
+      "simple": { "limit": 30, "period": 60 }
     }
   ],
   "observability": { "enabled": true }

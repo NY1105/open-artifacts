@@ -970,6 +970,7 @@ document.getElementById("oa-content").innerHTML=marked.parse(${jsonForInlineScri
 ${cspMeta}<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>${FRAME_RESET_CSS}${format === "markdown" ? MARKDOWN_CSS : ""}${FRAME_SHELL_CSS}${FRAME_ANNOTATIONS_CSS}</style>
 <script nonce="${nonce}">${FRAME_DB_SCRIPT}</script>
+<script nonce="${nonce}">${FRAME_TTS_SCRIPT}</script>
 <script nonce="${nonce}">${FRAME_CLIPBOARD_SCRIPT}</script>
 </head>
 <body>
@@ -2258,6 +2259,7 @@ ${handoffEnabled ? handoffChromeHtml(artifactId, handoffList, Number(currentVers
 <script nonce="${nonce}">${HEADER_SCRIPT}</script>
 <script nonce="${nonce}">${escapeInlineScript(hostBridgeScript(artifactId))}</script>
 <script nonce="${nonce}">${escapeInlineScript(stateRelayScript(artifactId))}</script>
+<script nonce="${nonce}">${escapeInlineScript(ttsRelayScript(artifactId))}</script>
 <script nonce="${nonce}">${escapeInlineScript(annotationsRelayScript(artifactId))}</script>
 <script nonce="${nonce}">${HOST_CLIPBOARD_RELAY_SCRIPT}</script>
 <script nonce="${nonce}">${VISIBILITY_SCRIPT}</script>
@@ -2432,6 +2434,84 @@ function stateRelayScript(artifactId: string): string {
         else post({type:"oa:db:reply",id:id,ok:false,status:r.status,error:r.json.error||("HTTP "+r.status),current:r.json.current});
       },function(){post({type:"oa:db:reply",id:id,ok:false,status:0,error:"oa.db: network error"})});
     }
+  });
+})();
+`;
+}
+
+// Read-aloud audio (src/tts-api.ts), frame side. Same rule as oa.db: the
+// frame never fetches. oa.tts.fetchAudio(text,{signal}) sends "oa:tts:fetch"
+// to the parent, which answers "oa:tts:reply" with the MP3 as a transferred
+// ArrayBuffer; the frame wraps it in a Blob (media-src blob: already allows
+// playing it). Aborting the signal rejects with AbortError and tells the host
+// to drop the request, so a stale answer never resolves a newer call.
+export const FRAME_TTS_SCRIPT = `
+(function(){
+  var seq=0,pending={};
+  function send(m){if(window.parent&&window.parent!==window)window.parent.postMessage(m,"*")}
+  function aborted(){var x=new Error("oa.tts: aborted");x.name="AbortError";return x}
+  window.addEventListener("message",function(e){
+    if(e.source!==window.parent)return;
+    var m=e.data;
+    if(!m||typeof m!=="object"||m.type!=="oa:tts:reply")return;
+    var p=pending[m.reqId];
+    if(!p)return;
+    p.done();
+    if(m.ok&&m.buffer){p.resolve(new Blob([m.buffer],{type:"audio/mpeg"}));return}
+    var err=new Error(m.error||"oa.tts failed");
+    err.status=m.status||0;
+    p.reject(err);
+  });
+  var oa=window.oa=window.oa||{};
+  oa.tts={
+    fetchAudio:function(text,o){
+      return new Promise(function(resolve,reject){
+        var signal=o&&o.signal;
+        if(typeof text!=="string"||!text.trim()){reject(new TypeError("oa.tts.fetchAudio needs text"));return}
+        if(signal&&signal.aborted){reject(aborted());return}
+        var reqId=++seq;
+        var timer=setTimeout(function(){if(pending[reqId]){done();reject(new Error("oa.tts: no answer from the viewer"))}},60000);
+        function done(){delete pending[reqId];clearTimeout(timer);if(signal)signal.removeEventListener("abort",onAbort)}
+        function onAbort(){if(!pending[reqId])return;done();send({type:"oa:tts:abort",reqId:reqId});reject(aborted())}
+        pending[reqId]={resolve:resolve,reject:reject,done:done};
+        if(signal)signal.addEventListener("abort",onAbort);
+        send({type:"oa:tts:fetch",reqId:reqId,text:text});
+      });
+    }
+  };
+})();
+`;
+
+// Host side of oa.tts, on the host page (connect-src 'self'). Answers only its
+// own frame and builds the URL from the serve-time page id; the frame names
+// only the text. Sends the key saved on this origin (if any) in X-OA-Key, as
+// the oa.db relay does.
+export function ttsRelayScript(artifactId: string): string {
+  return `
+(function(){
+  var TTS="/api/artifacts/"+encodeURIComponent(${jsonForInlineScript(artifactId)})+"/tts";
+  var live=new Map();
+  function frame(){return document.getElementById("oa-frame")}
+  function post(m,t){var f=frame();if(f&&f.contentWindow)f.contentWindow.postMessage(m,"*",t||[])}
+  function savedKey(){try{return localStorage.getItem("oa-key")}catch(e){return null}}
+  window.addEventListener("message",function(e){
+    var f=frame();
+    if(!f||e.source!==f.contentWindow)return;
+    var m=e.data;
+    if(!m||typeof m!=="object")return;
+    var id=m.reqId;
+    if(m.type==="oa:tts:abort"){var a=live.get(id);if(a){live.delete(id);a.abort()}return}
+    if(m.type!=="oa:tts:fetch")return;
+    function fail(status,error){post({type:"oa:tts:reply",reqId:id,ok:false,status:status,error:error})}
+    if(typeof m.text!=="string"){fail(400,"text is required");return}
+    var ac=new AbortController();
+    live.set(id,ac);
+    var h={"content-type":"application/json"};var k=savedKey();if(k)h["x-oa-key"]=k;
+    fetch(TTS,{method:"POST",headers:h,body:JSON.stringify({text:m.text}),signal:ac.signal}).then(function(r){
+      if(r.ok)return r.arrayBuffer().then(function(b){if(ac.signal.aborted)return;post({type:"oa:tts:reply",reqId:id,ok:true,buffer:b},[b])});
+      return r.json().catch(function(){return{}}).then(function(j){fail(r.status,j.error||("HTTP "+r.status))});
+    }).catch(function(){if(!ac.signal.aborted)fail(0,"oa.tts: network error")})
+      .then(function(){if(live.get(id)===ac)live.delete(id)});
   });
 })();
 `;
@@ -4982,6 +5062,7 @@ ${headerHtml("🔑", "Private page", brand, branded, brandUrl, undefined, undefi
 <iframe id="oa-frame" sandbox="allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write; fullscreen" allowfullscreen title="Private page"></iframe>
 <script nonce="${nonce}">${keyScript}</script>
 <script nonce="${nonce}">${escapeInlineScript(stateRelayScript(artifactId))}</script>
+<script nonce="${nonce}">${escapeInlineScript(ttsRelayScript(artifactId))}</script>
 <script nonce="${nonce}">${escapeInlineScript(annotationsRelayScript(artifactId))}</script>
 <script nonce="${nonce}">${HOST_CLIPBOARD_RELAY_SCRIPT}</script>
 <script nonce="${nonce}">${KEY_FRAME_LINKS_SCRIPT}</script>

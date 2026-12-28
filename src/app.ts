@@ -36,6 +36,7 @@ import {
 } from "./sketchpad";
 import { stateApi } from "./state-api";
 import type { ArtifactRecord, ArtifactStore } from "./store";
+import { ttsApi } from "./tts-api";
 import {
   badVersionPage,
   directoryPage,
@@ -156,6 +157,8 @@ export function createApp(
   app.route("/api", handoffApi);
   // Server-stored page state (oa.db). 404 unless the page opted in.
   app.route("/api", stateApi);
+  // Read-aloud audio (oa.tts). 503 unless the deploy set the ElevenLabs key.
+  app.route("/api", ttsApi);
   // Whole-document drawing strokes + quote/point comments.
   app.route("/api", annotationsApi);
   // Built-in Blank Canvas (Sketch & Type) creation route (/api/blank).
