@@ -1779,7 +1779,13 @@ export const FRAME_ANNOTATIONS_SCRIPT = `
 })();
 `;
 
-export function annotationsRelayScript(artifactId: string): string {
+// `locked`: the current version is password-protected, so the API answers only
+// owners and write tokens. Without either, the read is skipped: it could only
+// log a 403 in the visitor's console.
+export function annotationsRelayScript(
+  artifactId: string,
+  locked = false,
+): string {
   return `
 (function(){
   var ID=${jsonForScript(artifactId)};
@@ -1826,6 +1832,7 @@ export function annotationsRelayScript(artifactId: string): string {
     });
   }
   function fetchAndPush(){
+    if(${locked}&&!savedKey()&&!isOwnerSession())return;
     fetch(BASE,{headers:authHeaders(),cache:"no-store"})
       .then(function(r){
         if(!r.ok)return null;

@@ -786,3 +786,166 @@ describe("Apple Pencil pressure strokes", () => {
     expect(frameHtml).not.toContain("__vite");
   });
 });
+
+describe("Host relay annotation load on password-protected artifacts", () => {
+  const encrypted = {
+    salt: "AAAAAAAAAAAAAAAAAAAAAA==",
+    iv: "AAAAAAAAAAAAAAAA",
+    iterations: 600000,
+  };
+  const rawOwnerKey = "oak_test_relay_owner_key_123456789";
+
+  // Runs the relay script exactly as the page serves it, answers its fetches
+  // from the real Worker, and reports what a page load requested.
+  async function loadPage(
+    id: string,
+    storage: Record<string, string> = {},
+    { path = `/a/${id}`, headers = {} as Record<string, string> } = {},
+  ) {
+    const app = createApp(keyAuthorizer(defaultAuthorizer));
+    const appEnv = { ...env, OWNER_KEY_SHA256: await sha256Hex(rawOwnerKey) };
+    const html = await (
+      await app.fetch(new Request(`${BASE}${path}`, { headers }), appEnv)
+    ).text();
+    const scripts = [
+      ...html.matchAll(/<script nonce="[^"]*">([\s\S]*?)<\/script>/g),
+    ]
+      .map((m) => m[1])
+      .filter((s) => s.includes('+"/annotations"'));
+    expect(scripts).toHaveLength(1);
+
+    const posted: Array<Record<string, unknown>> = [];
+    const statuses: number[] = [];
+    const pending: Promise<unknown>[] = [];
+    const frameWindow = {
+      postMessage: (m: Record<string, unknown>) => posted.push(m),
+    };
+    let onMessage: (e: unknown) => void = () => {};
+    new Function(
+      "window",
+      "document",
+      "localStorage",
+      "location",
+      "history",
+      "fetch",
+      scripts[0],
+    )(
+      {
+        __oaCanManage: html.includes("window.__oaCanManage=true"),
+        addEventListener: (_type: string, fn: typeof onMessage) => {
+          onMessage = fn;
+        },
+      },
+      {
+        getElementById: (elId: string) =>
+          elId === "oa-frame" ? { contentWindow: frameWindow } : null,
+        addEventListener: () => {},
+      },
+      {
+        getItem: (k: string) => storage[k] ?? null,
+        setItem: (k: string, v: string) => {
+          storage[k] = v;
+        },
+      },
+      { href: `${BASE}${path}` },
+      { replaceState: () => {} },
+      (url: string, init: { headers: Record<string, string> }) => {
+        const res = Promise.resolve(
+          app.fetch(
+            new Request(`${BASE}${url}`, {
+              headers: { ...headers, ...init.headers },
+            }),
+            appEnv,
+          ),
+        ).then((r) => {
+          statuses.push(r.status);
+          return r;
+        });
+        pending.push(res);
+        return res;
+      },
+    );
+    onMessage({ source: frameWindow, data: { type: "oa:ann:ready" } });
+    await Promise.all(pending);
+    await new Promise((r) => setTimeout(r, 0));
+    const init = posted.find((m) => m.type === "oa:ann:init") as
+      | { comments: Array<{ text: string }> }
+      | undefined;
+    return { statuses, comments: init?.comments.map((c) => c.text) };
+  }
+
+  async function addComment(created: CreateResult, text: string) {
+    const res = await exports.default.fetch(
+      new Request(`${BASE}/api/artifacts/${created.id}/annotations`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${created.writeToken}`,
+        },
+        body: JSON.stringify({ kind: "comment", text, x: 1, y: 1 }),
+      }),
+    );
+    expect(res.status).toBe(201);
+  }
+
+  async function publish(created: CreateResult, body: object) {
+    const res = await exports.default.fetch(
+      new Request(`${BASE}/api/artifacts/${created.id}`, {
+        method: "PUT",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${created.writeToken}`,
+        },
+        body: JSON.stringify(body),
+      }),
+    );
+    expect(res.status).toBe(200);
+  }
+
+  it("sends no annotations request for a signed-out visitor", async () => {
+    const enc = await createArtifact({ content: "AAAA", encrypted });
+    expect((await loadPage(enc.id)).statuses).toEqual([]);
+  });
+
+  it("still loads comments with a saved key, a write token, or a manage session", async () => {
+    const enc = await createArtifact({ content: "AAAA", encrypted });
+    await addComment(enc, "owner note");
+    const loaded = { statuses: [200], comments: ["owner note"] };
+    expect(await loadPage(enc.id, { "oa-key": rawOwnerKey })).toEqual(loaded);
+    expect(
+      await loadPage(enc.id, { [`oa-cm-wt-${enc.id}`]: enc.writeToken }),
+    ).toEqual(loaded);
+    expect(
+      await loadPage(enc.id, {}, { path: `/a/${enc.id}?wt=${enc.writeToken}` }),
+    ).toEqual(loaded);
+    expect(
+      await loadPage(enc.id, {}, { headers: { "x-oa-key": rawOwnerKey } }),
+    ).toEqual(loaded);
+  });
+
+  it("still loads comments for a signed-out visitor on a public artifact", async () => {
+    const pub = await createArtifact();
+    await addComment(pub, "public note");
+    expect(await loadPage(pub.id)).toEqual({
+      statuses: [200],
+      comments: ["public note"],
+    });
+  });
+
+  // The API gates on the current version, whichever version is on screen.
+  it("follows the current version when versions mix plain and encrypted", async () => {
+    const nowLocked = await createArtifact();
+    await publish(nowLocked, { content: "AAAA", encrypted });
+    expect(
+      (await loadPage(nowLocked.id, {}, { path: `/a/${nowLocked.id}?v=1` }))
+        .statuses,
+    ).toEqual([]);
+
+    const nowOpen = await createArtifact({ content: "AAAA", encrypted });
+    await publish(nowOpen, { content: "<p>open</p>", encrypted: null });
+    await addComment(nowOpen, "open note");
+    expect(
+      await loadPage(nowOpen.id, {}, { path: `/a/${nowOpen.id}?v=1` }),
+    ).toEqual({ statuses: [200], comments: ["open note"] });
+  });
+});

@@ -14,6 +14,12 @@ Feature: Whole-document drawing strokes, double-right-click quote comments, and 
     And the password-protected artifact returns 403 without owner or write-token authorization
     And an owner with X-OA-Key or writeToken can read and manage annotations
 
+  Scenario: Skip the annotations read a signed-out visitor cannot make
+    Given a password-protected artifact and a visitor with no key, write token, or manage session
+    When the page loads and is unlocked with the password
+    Then the host sends no annotations request and the console logs no 403
+    And visitors with a key, write token, or manage session still load annotations
+
   Scenario: Enforce payload validation and size limits
     Given a published public HTML artifact
     When a caller sends malformed colors, empty comment text, out-of-range coordinates, or oversized payloads

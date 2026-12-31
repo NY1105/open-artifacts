@@ -1005,6 +1005,8 @@ export interface HostShellOptions {
   brandUrl?: string | null;
   /** Artifact id; drives the comment thread drawer and the frame's src. */
   artifactId: string;
+  /** Current version is password-protected (see annotationsRelayScript). */
+  locked?: boolean;
   /** Comments inlined at serve time (runtime fetch is impossible under the
    *  strict artifact-frame CSP, so the thread is stamped into the page for
    *  future viewers — the same inlining pattern the version picker uses). */
@@ -2207,6 +2209,7 @@ export function hostShell(options: HostShellOptions): string {
     branded,
     brandUrl,
     artifactId,
+    locked = false,
     frameSrc,
     nonce,
     versions,
@@ -2260,7 +2263,7 @@ ${handoffEnabled ? handoffChromeHtml(artifactId, handoffList, Number(currentVers
 <script nonce="${nonce}">${escapeInlineScript(hostBridgeScript(artifactId))}</script>
 <script nonce="${nonce}">${escapeInlineScript(stateRelayScript(artifactId))}</script>
 <script nonce="${nonce}">${escapeInlineScript(ttsRelayScript(artifactId))}</script>
-<script nonce="${nonce}">${escapeInlineScript(annotationsRelayScript(artifactId))}</script>
+<script nonce="${nonce}">${escapeInlineScript(annotationsRelayScript(artifactId, locked))}</script>
 <script nonce="${nonce}">${HOST_CLIPBOARD_RELAY_SCRIPT}</script>
 <script nonce="${nonce}">${VISIBILITY_SCRIPT}</script>
 <script nonce="${nonce}">${escapeInlineScript(HOST_SHORTCUTS_SCRIPT)}</script>
@@ -3308,6 +3311,8 @@ export interface UnlockShellOptions {
   branded: boolean;
   brandUrl?: string | null;
   artifactId: string;
+  /** Current version is password-protected (see annotationsRelayScript). */
+  locked?: boolean;
   comments?: CommentMeta[];
   envelope: EncryptionParams & { ciphertext: string };
   /** Per-request CSP nonce; stamped on every viewer-injected inline <script>
@@ -3480,6 +3485,7 @@ export function unlockShell(options: UnlockShellOptions): string {
     branded,
     brandUrl,
     artifactId,
+    locked = false,
     envelope,
     nonce,
     versions,
@@ -3720,7 +3726,7 @@ ${headerHtml(favicon, title, brand, branded, brandUrl, versions, currentVersion,
 <script nonce="${nonce}">${LAYOUT_SCRIPT}</script>
 <script nonce="${nonce}">${HEADER_SCRIPT}</script>
 <script nonce="${nonce}">${escapeInlineScript(hostBridgeScript(artifactId))}</script>
-<script nonce="${nonce}">${escapeInlineScript(annotationsRelayScript(artifactId))}</script>
+<script nonce="${nonce}">${escapeInlineScript(annotationsRelayScript(artifactId, locked))}</script>
 <script nonce="${nonce}">${HOST_CLIPBOARD_RELAY_SCRIPT}</script>
 <script nonce="${nonce}">${VISIBILITY_SCRIPT}</script>
 <script nonce="${nonce}">${escapeInlineScript(HOST_SHORTCUTS_SCRIPT)}</script>
